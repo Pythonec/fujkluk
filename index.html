@@ -1,0 +1,1057 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fuj kluk – Zimní Ještěd</title>
+<meta name="description" content="Zimní Ještěd, lanovka, sněhulák a bubák. Klepej na obrázek.">
+<meta property="og:title" content="Fuj kluk – Zimní Ještěd">
+<meta property="og:description" content="Zimní Ještěd, lanovka, sněhulák a bubák. Klepej na obrázek.">
+<meta property="og:url" content="https://www.fujkluk.cz/">
+<meta property="og:image" content="https://www.fujkluk.cz/nahled.jpg">
+<meta property="og:type" content="website">
+<link rel="icon" href="favicon.png">
+<meta name="claude:search" content="Interaktivní animovaná vánoční pohlednice v detailním pixel artu. Zasněžený Ještěd s věží, sjezdovkou a lanovkou, chaloupky v údolí, sněhulák s koštětem a hrncem, zasněžený smrk s ptáčkem. Den se postupně mění v noc, kliknutím na měsíc se vrátí den, kliknutím na strom odletí ptáček nebo opadá sníh.">
+<style>
+:root{color-scheme:dark;--bg:#0b1020;--ink:#eef2fa;--dim:#9aa3bd}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif;display:flex;align-items:center;justify-content:center;padding:16px}
+canvas{display:block;image-rendering:pixelated;image-rendering:crisp-edges;max-width:100%;box-shadow:0 20px 60px #0009;touch-action:manipulation}
+p{color:var(--dim);font-size:14px;text-align:center;margin:12px 0 0}
+#top{display:flex;align-items:center;gap:16px;margin:0 auto 10px;min-height:20px;max-width:100%}
+#scrub{flex:1;display:flex;align-items:center}
+#scrub[hidden]{display:none}
+#rng{width:100%;accent-color:#ff0000;height:24px;cursor:pointer;margin:0}
+#cd{display:block;image-rendering:pixelated;margin-left:auto}
+#snd{background:none;border:0;padding:6px;margin:-6px 0 -6px -6px;cursor:pointer;display:flex;align-items:center;border-radius:4px}
+#snd canvas{box-shadow:none}
+#snd:focus-visible{outline:2px dashed #ffd27c;outline-offset:1px}
+#c.tvoff{animation:tvOff .85s cubic-bezier(.6,0,.9,.4) forwards}
+@keyframes tvOff{0%{transform:scale(1,1);filter:brightness(1);opacity:1}45%{transform:scale(1,.006);filter:brightness(3.5);opacity:1}75%{transform:scale(.004,.006);filter:brightness(6);opacity:1}100%{transform:scale(0,0);filter:brightness(6);opacity:0}}
+body{transition:background-color .8s}
+body.off{background:#000}
+body.off #c{box-shadow:none}
+body.off #top,body.off .hint{visibility:hidden}
+body.off .arch{opacity:.3}
+.arch{margin-top:18px}
+.arch a{color:var(--ink);font-size:15px;text-underline-offset:3px;padding:10px 6px;display:inline-block}
+.arch a:hover,.arch a:focus-visible{color:#ffd27c}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div>
+<div id="top"><button id="snd" type="button" aria-pressed="false" aria-label="Zapnout zvuk" title="Zapnout zvuk"><canvas id="sndc" width="11" height="7"></canvas></button><div id="scrub" hidden><input type="range" id="rng" min="0" max="10000" step="1" value="0" aria-label="Posun času v posledních 1012 sekundách před půlnocí"></div><canvas id="cd" width="35" height="7" role="timer" aria-label="Odpočet do Nového roku"></canvas></div>
+<canvas id="c" width="256" height="120" role="img" aria-label="Pixel art pohlednice: Ještěd s věží a lanovkou, chaloupky v údolí, sněhulák a zasněžený smrk s ptáčkem; den se mění v noc"></canvas>
+<p class="hint">Klepej na strom, ptáčka, sněhuláka, lanovku, sluníčko a v noci na měsíc.</p>
+<p class="arch"><a href="archiv-1-b-day/index.html">archiv 1 - B-day</a></p>
+</div>
+<script src="pisen.js"></script>
+<script>
+{
+const W = 256, H = 120;
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const img = ctx.createImageData(W, H), buf = new Uint32Array(img.data.buffer);
+const bgI = new Uint8Array(W * H), sky = new Uint8Array(W * H), front = new Uint8Array(W * H), fr = new Uint8Array(W * H);
+const BAY = [[0,8,2,10],[12,4,14,6],[3,11,1,9],[15,7,13,5]].map(r => r.map(v => (v + 0.5) / 16));
+function rng(a){ return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+// ---------- barvy: den → západ → noc (plynule se prolínají) ----------
+const ROLES = 'SK0 SK1 SK2 SK3 SK4 SK5 CLD CLM CLH STAR MSD MS MM ML SNS SNL SNH FF FFS NF NFS GS GSH GHI TD TM TL W1 W2 GLOW WOOD WOODD TWL TWS ANT DARK MOON RED BK BG CABLE TRUNK STRAW FWG FWB FWP FWW HR1 HR2'.split(' ');
+const K = {}; ROLES.forEach((r, i) => K[r] = i);
+const PAL = [
+ { SK0:'#4f86d0', SK1:'#5f93d8', SK2:'#72a2df', SK3:'#86b1e6', SK4:'#9cc0ec', SK5:'#b4d0f1',
+   CLD:'#b9cbe6', CLM:'#dce7f5', CLH:'#ffffff', STAR:'#ffffff',
+   MSD:'#2b3d6a', MS:'#3b5785', MM:'#5379a8', ML:'#7da3cc', SNS:'#a6c0de', SNL:'#e2eefa', SNH:'#ffffff',
+   FF:'#5a86b8', FFS:'#cfe2f4', NF:'#355a87', NFS:'#b9d3ec', GS:'#eef4fb', GSH:'#a9bcd4', GHI:'#ffffff',
+   TD:'#38346a', TM:'#2e6788', TL:'#3f86a6', W1:'#ffe28e', W2:'#ff9a36', GLOW:'#ffd892',
+   WOOD:'#7a5544', WOODD:'#4e3530', TWL:'#eef3fa', TWS:'#8a9cc0', ANT:'#6c7ea6',
+   DARK:'#2a3150', MOON:'#e6eefa', RED:'#e2432e', BK:'#1c1a26', BG:'#8e8aa0', CABLE:'#4a5878', TRUNK:'#3b2a30', STRAW:'#d2a24e', FWG:'#6dff7a', FWB:'#62b8ff', FWP:'#ff70d8', FWW:'#fffbe8', HR1:'#e8161e', HR2:'#8e0a12' },
+ { SK0:'#9db0cb', SK1:'#afbad1', SK2:'#c2c1d4', SK3:'#d4c5d0', SK4:'#e2c8c6', SK5:'#edccbb',
+   CLD:'#8a7f9e', CLM:'#a497b0', CLH:'#c9b0b6', STAR:'#ffffff',
+   MSD:'#3a2a4c', MS:'#573f64', MM:'#855a77', ML:'#b9767e', SNS:'#a28db1', SNL:'#efbaa2', SNH:'#fde0cd',
+   FF:'#78618a', FFS:'#c49cab', NF:'#46365a', NFS:'#977b9b', GS:'#eed7d3', GSH:'#b29fc1', GHI:'#fff0e6',
+   TD:'#2c2a4e', TM:'#3e4f6e', TL:'#56708a', W1:'#ffe28e', W2:'#ffa13a', GLOW:'#ffd892',
+   WOOD:'#6a4851', WOODD:'#42303e', TWL:'#f2b88c', TWS:'#7c5672', ANT:'#6e4c68',
+   DARK:'#261b33', MOON:'#fbf3ee', RED:'#e2432e', BK:'#1a1420', BG:'#9a8ea6', CABLE:'#4f3c5e', TRUNK:'#3a2830', STRAW:'#c08a5a', FWG:'#6dff7a', FWB:'#62b8ff', FWP:'#ff70d8', FWW:'#fffbe8', HR1:'#e8161e', HR2:'#8e0a12' },
+ { SK0:'#060a24', SK1:'#0a1133', SK2:'#0f1a47', SK3:'#13255c', SK4:'#193470', SK5:'#204584',
+   CLD:'#121c4c', CLM:'#1d2c66', CLH:'#34498c', STAR:'#eaf3ff',
+   MSD:'#0c1038', MS:'#151c52', MM:'#22307a', ML:'#3550a6', SNS:'#4f74c0', SNL:'#8cbcee', SNH:'#dff2ff',
+   FF:'#17225e', FFS:'#4466b4', NF:'#0d1440', NFS:'#3253a0', GS:'#b4d2f4', GSH:'#6f92d2', GHI:'#f0f8ff',
+   TD:'#0c1230', TM:'#163a58', TL:'#225470', W1:'#ffe18c', W2:'#ffa13a', GLOW:'#ffd27c',
+   WOOD:'#4b3b60', WOODD:'#2c2341', TWL:'#cfdcf2', TWS:'#5d6ea8', ANT:'#cfdcf2',
+   DARK:'#050820', MOON:'#fff2c4', RED:'#f04a32', BK:'#0a0a14', BG:'#8890aa', CABLE:'#8a9bd0', TRUNK:'#2a1e30', STRAW:'#6e5a48', FWG:'#6dff7a', FWB:'#62b8ff', FWP:'#ff70d8', FWW:'#fffbe8', HR1:'#e8161e', HR2:'#8e0a12' }
+].map(p => ROLES.map(r => { const n = parseInt(p[r].slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; }));
+const LUT = new Uint32Array(ROLES.length);
+function makeLut(tod){ const i = tod < 1 ? 0 : 1, f = clamp(tod - i, 0, 1), A = PAL[i], B = PAL[i + 1];
+  for (let k = 0; k < ROLES.length; k++) { const a = A[k], b = B[k];
+    LUT[k] = (0xff000000 | (Math.round(a[2] + (b[2] - a[2]) * f) << 16) | (Math.round(a[1] + (b[1] - a[1]) * f) << 8) | Math.round(a[0] + (b[0] - a[0]) * f)) >>> 0; } }
+
+const S = { wins: [], smokeSrc: [], parts: [], flakes: [], stars: [], clouds: [], lamps: [], cable: [], xmas: [], fall: [] };
+const put = (x, y, r) => { x = Math.round(x); y = Math.round(y); if (x < 0 || y < 0 || x >= W || y >= H) return; bgI[y * W + x] = r; sky[y * W + x] = 0; };
+const putF = (x, y, r) => { put(x, y, r); x = Math.round(x); y = Math.round(y); if (x >= 0 && y >= 0 && x < W && y < H) front[y * W + x] = 1; };
+const TCX = W - 30;
+const SM = { x: 26, b: 117 };
+
+function build(){
+  const R = rng(2026);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const v = Math.min(5, y / 84 * 5), i = Math.floor(v), f = Math.max(0, (v - i - 0.5) / 0.5);
+    bgI[y * W + x] = K.SK0 + Math.min(5, i + (f > BAY[y & 3][x & 3] ? 1 : 0)); sky[y * W + x] = 1; }
+
+  // --- Ještěd: hřeben plynule pokračuje na obě strany
+  const pk = 56, PY = 46;
+  const ridge = x => { const d = x - pk, a = Math.abs(d);
+    if (a <= 6) return PY + Math.round(d * d / 16);
+    const ad = a - 6;
+    let y = d < 0 ? PY + 2 + 9 * (1 - Math.exp(-ad / 8)) + 9 * (1 - Math.exp(-ad / 50))
+                  : PY + 2 + 10 * (1 - Math.exp(-ad / 9)) + 14 * (1 - Math.exp(-ad / 70));
+    y += (1.4 * Math.sin(x * 0.09) + 2 * Math.sin(x * 0.035 + 1)) * Math.min(1, ad / 30);
+    return Math.round(y); };
+  const RY = Array.from({ length: W }, (_, x) => ridge(x));
+  const SP = [{ x: 56, y: 46, dx: 0.42, A: 70, fd: 0 }, { x: 20, y: 59, dx: -0.35, A: 24, fd: 0.35 }, { x: 100, y: 59, dx: 0.45, A: 24, fd: 0.55 },
+              { x: 140, y: 61, dx: 0.4, A: 22, fd: 0.6 }, { x: 180, y: 62, dx: 0.5, A: 22, fd: 0.6 }, { x: 222, y: 64, dx: 0.4, A: 20, fd: 0.6 }];
+  const facet = (x, y) => { let best = -1e9, sx = 0;
+    for (const p of SP) { const cx = p.x + (y - p.y) * p.dx, h = p.A - Math.abs(x - cx) - Math.max(0, p.y - y) * 4 - Math.max(0, y - p.y) * p.fd; if (h > best) { best = h; sx = cx; } }
+    const d = x - sx; if (best < 2) return 1; if (d < 0) return -d < 18 ? 2 : 1; return d < 1 && best > 10 ? -1 : (d < 11 ? 0 : 1); };
+  const TONE = { 2: [K.MM, K.ML, K.SNL], 1: [K.MS, K.MM, K.ML], 0: [K.MSD, K.MS, K.SNS], '-1': [K.MSD, K.MSD, K.MS] };
+  const domeY = x => PY + 10 - (x - pk) * (x - pk) / 16;
+  const slopeC = y => 52 + (y - 55) * 0.98 + 3 * Math.sin((y - 55) / 9), slopeW = y => 1.2 + (y - 55) * 0.09;
+  const slope = (x, y) => {
+    if (y >= 55 && y <= 103) { const c = slopeC(y), hw = slopeW(y); if (Math.abs(x - c) <= hw) return x - c < -hw + 1 ? 2 : 1; }
+    if (y >= 66 && y <= 84) { const c = 150 + (y - 66) * 0.7, hw = 1 + (y - 66) * 0.12; if (Math.abs(x - c) <= hw) return x - c < -hw + 1 ? 2 : 1; }
+    return 0; };
+  const inDome = (x, y) => y < domeY(x) + (R() < 0.3 ? 1 : 0);
+  for (let x = 0; x < W; x++) for (let y = RY[x]; y < H; y++) put(x, y, TONE[facet(x, y)][0]);
+  for (let gy = 30; gy < H; gy += 3) for (let gx = ((gy / 3) & 1) ? 1 : -1; gx < W + 2; gx += 3) {
+    const tx = gx + Math.floor(R() * 2), ty = gy + Math.floor(R() * 2);
+    if (tx < 0 || tx >= W || ty < RY[tx] + 1 || inDome(tx, ty) || slope(tx, ty)) continue;
+    const t = TONE[facet(tx, ty)];
+    put(tx, ty, R() < 0.55 ? t[2] : t[1]); put(tx - 1, ty + 1, t[1]); put(tx, ty + 1, t[1]); put(tx + 1, ty + 1, t[0]);
+    if (R() < 0.5) put(tx, ty + 2, t[1]); }
+  for (let x = 0; x < W; x++) { const t = TONE[facet(x, RY[x] + 1)];
+    if (Math.abs(x - pk) > 11) { put(x, RY[x], t[2]); if (R() < 0.45) put(x, RY[x] - 1, t[1]); } }
+  for (let x = pk - 14; x <= pk + 14; x++) for (let y = RY[x]; y < domeY(x); y++) {
+    const f = facet(x, y); let c = f >= 1 ? K.SNL : K.SNS; if (f >= 1 && x < pk - 1 && y < PY + 5) c = K.SNH; put(x, y, c); }
+  for (let x = pk - 11; x <= pk + 11; x++) if (R() < 0.5 && domeY(x) > RY[x]) { const y = Math.round(domeY(x)), t = TONE[facet(x, y)]; put(x, y, t[1]); put(x, y + 1, t[0]); }
+  for (let y = 50; y <= 103; y++) for (let x = 0; x < W; x++) { const s = slope(x, y); if (!s || y < RY[x]) continue;
+    put(x, y, s === 2 ? K.SNH : (facet(x, y) >= 1 ? K.SNL : K.SNS)); }
+  for (let y = 60; y <= 98; y += 6) S.lamps.push({ x: Math.round(slopeC(y) + slopeW(y) + 1), y });
+
+  // --- věž a horní stanice
+  for (let k = 0; k < 12; k++) { const t = k / 11, hw = 0.6 + 5.2 * Math.pow(1 - t, 2.2), y = PY - 1 - k;
+    const l = Math.round(pk - hw), r = Math.round(pk + hw);
+    for (let x = l; x <= r; x++) { let c = x < pk ? K.TWL : K.TWS;
+      if (x > l && x < r && (k === 1 || k === 2)) c = (k === 2 && (x & 1)) ? K.W2 : K.W1;
+      if (x > l && x < r && k === 6 && !(x & 1)) c = K.W1;
+      put(x, y, c); } }
+  for (let k = 12; k < 23; k++) put(pk, PY - 1 - k, K.ANT);
+  S.red = { x: pk, y: PY - 23 };
+  for (let x = pk + 5; x <= pk + 11; x++) for (let y = PY - 1; y <= PY + 3; y++) put(x, y, y === PY - 1 ? K.TWL : (x === pk + 7 && y === PY + 1 ? K.W1 : K.TWS));
+
+  // --- lesy
+  const fTop = x => Math.round(87 + 2.5 * Math.sin(x * 0.045 + 0.5) + 1.5 * Math.sin(x * 0.11));
+  const conifer = (x, b, h, body, snow, bodyD) => {
+    for (let j = 0; j < h; j++) { const y = b - h + 1 + j, hw = Math.floor(j * 0.42) + (j % 3 === 2 ? 1 : 0);
+      for (let i = -hw; i <= hw; i++) { let c = body;
+        if (j === 0 || (j % 3 === 0 && i <= -hw + 1) || (j % 3 === 1 && i === -hw)) c = snow;
+        else if (bodyD !== undefined && i > 0 && i === hw) c = bodyD;
+        put(x + i, y, c); } } };
+  for (let x = 0; x < W; x++) for (let y = fTop(x) + 3; y < H; y++) put(x, y, K.FF);
+  for (let x = -4; x < W + 4; x += 3 + Math.floor(R() * 3)) conifer(x, fTop(x) + 4, 5 + Math.floor(R() * 5), K.FF, K.FFS);
+  for (let y = 78; y <= 103; y++) for (let x = 0; x < W; x++) { const s = slope(x, y); if (s && y >= fTop(x) - 4) put(x, y, s === 2 ? K.SNH : K.SNL); }
+  const gY = x => Math.round(103 + 1.5 * Math.sin(x * 0.05) - 3 * Math.exp(-(((x - 128) / 36) ** 2)));
+  const clear = x => x > 78 && x < 178;
+  const nTop = x => Math.round(97 + 2 * Math.sin(x * 0.06 + 2));
+  for (let x = 0; x < W; x++) if (!clear(x)) for (let y = nTop(x) + 4; y < H; y++) put(x, y, K.NF);
+  for (let x = -5; x < W + 5; x += 4 + Math.floor(R() * 3)) { if (clear(x) || clear(x + 3) || clear(x - 3)) continue; conifer(x, nTop(x) + 5, 8 + Math.floor(R() * 6), K.NF, K.NFS, K.DARK); }
+  for (let x = 0; x < W; x++) { const g = gY(x);
+    for (let y = g; y < H; y++) { let c = K.GS; if (y === g && clear(x)) c = K.GHI; if (!clear(x) && y - g < 2) c = K.GSH; put(x, y, c); } }
+  for (let i = 0; i < 9; i++) { const x0 = 44 + Math.floor(R() * 140), y0 = 109 + Math.floor(R() * 9), L = 5 + Math.floor(R() * 7);
+    for (let k = 0; k < L; k++) put(x0 + k, y0 + Math.floor(k / 4), K.GSH); }
+
+  // --- domky (napřed jen rozměry, lano se kreslí za ně)
+  const houses = [
+    { x: 84, w: 11, wh: 5, b: gY(89) + 1 }, { x: 145, w: 13, wh: 6, b: gY(151) + 2, chim: 1, xmas: 1 },
+    { x: 119, w: 20, wh: 9, b: gY(129) + 2, station: 1 }, { x: 162, w: 11, wh: 5, b: gY(167) + 1, chim: 1 },
+    { x: 95, w: 10, wh: 5, b: gY(100) + 7 }, { x: 152, w: 9, wh: 4, b: gY(156) + 7 }];
+  const st = houses.find(h => h.station);
+  S.B = { x: st.x + 9, y: st.b - st.wh + 1 };
+  S.station = { x: st.x, w: st.w, top: st.b - st.wh - 1, b: st.b, cx: st.x + Math.floor(st.w / 2) };
+  // --- lano s průvěsem a sloupy (za domky)
+  const T = { x: pk + 12, y: PY }, B = S.B;
+  const N = Math.ceil(Math.hypot(B.x - T.x, B.y - T.y)) * 2;
+  for (let i = 0; i <= N; i++) { const p = i / N, x = T.x + (B.x - T.x) * p, y = T.y + (B.y - T.y) * p + 10 * p * (1 - p);
+    S.cable.push([x, y]); put(x, y, K.CABLE); }
+  for (const p of [0.27, 0.52, 0.76]) { const [x, y] = S.cable[Math.round(p * N)], xi = Math.round(x), yi = Math.round(y);
+    put(xi - 1, yi, K.TWL); put(xi + 1, yi, K.TWL); for (let k = 1; k <= 6; k++) put(xi, yi + k, k < 3 ? K.TWL : K.TWS); put(xi - 1, yi + 6, K.TWS); put(xi + 1, yi + 6, K.TWS); }
+  S.T = T; S.N = N;
+  houses.sort((a, b) => a.b - b.b);
+  for (const h of houses) {
+    const { x, w, wh, b } = h;
+    for (let i = 0; i <= w + 1; i++) put(x - 1 + i, b + 1, K.GSH);
+    if (h.station) {
+      for (let y = b - wh + 1; y <= b; y++) for (let i = 0; i < w; i++) { let c = K.TWS;
+        if (y >= b - wh + 3 && y <= b - wh + 5 && i > 1 && i < w - 2) c = ((i + y) & 1) ? K.W1 : K.W2;
+        if (i === 0 || i === w - 1 || y === b - wh + 1) c = K.DARK; putF(x + i, y, c); }
+      for (let i = -1; i <= w; i++) { putF(x + i, b - wh, K.GS); putF(x + i, b - wh - 1, i < w / 2 ? K.GHI : K.GS); }
+      for (let y = b - 2; y <= b; y++) { putF(x + 3, y, K.DARK); putF(x + 4, y, K.DARK); }
+      continue; }
+    for (let y = b - wh + 1; y <= b; y++) for (let i = 0; i < w; i++) putF(x + i, y, (i === 0 || i === w - 1 || y === b - wh + 1) ? K.WOODD : K.WOOD);
+    const rh = Math.ceil(w * 0.42) + 1;
+    for (let j = 0; j < rh; j++) { const y = b - wh - j, l = x - 2 + j, r = x + w + 1 - j;
+      for (let xx = l; xx <= r; xx++) putF(xx, y, j === 0 ? K.GSH : (xx < (l + r) / 2 && j >= 1 ? K.GHI : K.GS)); }
+    for (let i = 0; i < w; i++) if (R() < 0.3) putF(x + i, b - wh + 1, K.GS);
+    const n = Math.max(1, Math.floor((w - 3) / 4));
+    for (let i = 0; i < n; i++) { const q = { x: x + 2 + i * 4, y: b - 3, thr: 0.9 + R() * 0.6, on: true, next: 6 + R() * 14 }; S.wins.push(q);
+      putF(q.x, q.y, K.DARK); putF(q.x + 1, q.y, K.DARK); putF(q.x, q.y + 1, K.DARK); putF(q.x + 1, q.y + 1, K.DARK); }
+    if (w >= 12) for (let y = b - 2; y <= b; y++) { putF(x + w - 4, y, K.WOODD); putF(x + w - 3, y, K.WOODD); }
+    if (h.xmas) { for (let i = -1; i <= w; i += 2) S.xmas.push({ x: x + i, y: b - wh + 1, i: (i + 1) / 2 }); S.hm = { x: x + Math.floor(w / 2), y: b - wh - rh }; }
+    if (h.chim) { const cx = x + w - rh + 1, ty = b - wh - rh - 1;
+      for (let y = ty; y <= ty + 3; y++) { putF(cx, y, K.DARK); putF(cx + 1, y, K.DARK); }
+      putF(cx, ty - 1, K.GHI); putF(cx + 1, ty - 1, K.GHI); S.smokeSrc.push({ x: cx + 0.5, y: ty - 2, next: R() }); }
+  }
+
+  // --- sněhová kupa pod smrkem s dlouhým stínem
+  for (let x = TCX - 30; x < W; x++) { const u = (x - TCX) / 30, top = Math.round(111 + u * u * 7);
+    for (let y = top; y < H; y++) put(x, y, y === top && x < TCX - 2 ? K.GHI : K.GS); }
+  for (let k = 0; k < 40; k++) { const x = TCX - 2 + k, y = 114 + Math.floor(k / 6); for (let j = 0; j < 2; j++) put(x, y + j, K.GSH); }
+
+  // --- smrk ve stylu předlohy: střídavé větve, velké hroudy sněhu
+  const br = [];
+  for (let y = 9; y < 106; y += 5) for (const side of [-1, 1]) {
+    const yy = Math.round(y + (side > 0 ? 2.5 : 0)); if (yy > 107) continue;
+    const L = Math.max(2, Math.round((yy - 4) * 0.28 * (0.62 + R() * 0.7))), droop = L * 0.3;
+    const cols = [];
+    for (let i = 0; i <= L; i++) { const u = i / L, yc = yy + droop * Math.pow(u, 1.6), th = Math.max(2, Math.round(4.4 - 2.2 * u));
+      const body = []; for (let k = 0; k < th; k++) { let c = K.TM;
+        if (k === th - 1 || (u < 0.22 && k > 0)) c = K.TD; else if (k === 0 && side < 0 && R() < 0.4) c = K.TL; else if (R() < 0.12) c = K.TD;
+        body.push(c); }
+      cols.push({ i, u, y: Math.round(yc) - 1, body, sn: 0, sh: [] }); }
+    // hroudy sněhu: 1–2 na větev, mezi nimi je vidět jehličí
+    const lumps = L < 5 ? [[0.55, L + 1]] : L < 9 ? [[0.5, Math.round(L * 0.75)]] : [[0.32 + R() * 0.12, Math.round(3 + L * 0.3)], [0.8 + R() * 0.1, Math.round(2 + L * 0.22)]];
+    for (const [uc, wl] of lumps) { const hl = 2 + (L > 11 ? 1 : 0) + (R() < 0.35 ? 1 : 0), ic = uc * L, half = wl / 2;
+      for (const c of cols) { const q = (c.i - ic) / half; if (Math.abs(q) > 1) continue;
+        const h = Math.max(1, Math.round(hl * Math.sqrt(1 - q * q) + 0.3)); if (h > c.sn) { c.sn = h; c.q = q * side; } } }
+    br.push({ side, y: yy, L, cols, lvl: 1, ph: R() * 6.28, w: 2 * Math.PI / (3.4 + R() * 1.8) }); }
+  S.br = br;
+  S.perch = br.filter(b => b.side < 0 && b.y > 44 && b.y < 64 && b.L >= 9)[0] || br.find(b => b.side < 0 && b.L >= 8);
+  S.orn = [];
+  br.forEach((b, bi) => { if (b.L < 4) return; const g = clamp(Math.floor((112 - b.y) / 112 * 6), 0, 5), lv = Math.round((b.y - 9 - (b.side > 0 ? 2.5 : 0)) / 5), r = b.side > 0 ? 1 : 0;
+    if ((lv + r) % 2 === 0) for (let i = 2; i < b.L; i += 4) S.orn.push({ t: 'b', b, i, c: [K.RED, K.W1, K.FWB, K.FWG, K.FWP][(i + lv) % 5], g });
+    if (lv % 3 === 1 + r && b.L >= 6) S.orn.push({ t: 'c', b, i: Math.round(b.L * 0.55), g }); });
+
+  // --- hvězdy, mraky, vločky
+  for (let i = 0; i < 60; i++) { const x = Math.floor(R() * W), y = Math.floor(R() * 72); if (sky[y * W + x] && Math.hypot(x - 176, y - 20) > 10) S.stars.push({ x, y, ph: R() * 6.28, sp: 0.6 + R() * 2.5, big: R() < 0.08, thr: 1.3 + R() * 0.55 }); }
+  S.moon = { x: 176, y: 20, r: 5 };
+  for (const [cx, y, L, h] of [[150, 26, 90, 3], [204, 37, 110, 4], [112, 41, 66, 3], [70, 14, 76, 2], [232, 14, 56, 3], [178, 23, 40, 2], [160, 47, 70, 2]]) {
+    const prof = h === 2 ? [0.6, 1] : h === 3 ? [0.5, 1, 0.7] : [0.35, 0.8, 1, 0.6], rows = [];
+    for (let r = 0; r < h; r++) { const len = Math.round(L * prof[r]), off = Math.round((R() - 0.5) * L * 0.2); rows.push([Math.round(cx - len / 2 + off), Math.round(cx + len / 2 + off)]); }
+    S.clouds.push({ y, rows, ph: R() * 6.28 }); }
+  for (let i = 0; i < 140; i++) { const r = R(); S.flakes.push({ x: R() * W, y: R() * H, l: r < 0.5 ? 0 : r < 0.85 ? 1 : 2, ph: R() * 6.28 }); }
+}
+
+// ---------- stav ----------
+let t = 0;
+const rnd = Math.random;
+const HOLD = 14, TRANS = 22, BACK = 8;
+const st = { tod: 0, dir: 1, holdUntil: HOLD, nightClock: 0, nextFlock: 4, flock: null, shoot: null, nextShoot: 0,
+  snowState: 'full', regrowAt: 0, melt: 0, meltT: 0, meltDone: false, heavyUntil: 0, sunPulse: -9, cycleDone: false, planes: [], nextPlanes: 12, music: null, nightGo: false, fujDone: false, autoMelt: false, bubLeftTree: false, cabTalk: null, lights: null, bareT: 0, ny: null, nyNight: false, hmT: -99 };
+const GLS = [];
+let timeOffset = 0; const vnow = () => Date.now() + timeOffset;
+function nyTarget(ms){ const d = new Date(ms); return new Date(d.getFullYear() + 1, 0, 1, 0, 0, 0).getTime(); }
+st.nyT = nyTarget(Date.now());
+// rozsvěcování jako stará zářivka: problikne a pak svítí
+const FLK = [[0.07, 1], [0.25, 0], [0.05, 1], [0.14, 0], [0.09, 1], [0.45, 0], [0.05, 1], [0.1, 0], [0.14, 1], [0.22, 0], [0.06, 1], [0.12, 0]];
+function litAt(start){ if (!st.lights) return false; let e = t - start; if (e < 0) return false; for (const [d, on] of FLK) { if (e < d) return on === 1; e -= d; } return true; }
+const groupStart = g => st.lights.t0 + 1 + g * 1.15, starStart = () => st.lights.t0 + 1 + 6 * 1.15 + 0.9;
+// Silvestr: ohňostroj
+const FWC = () => [K.RED, K.FWG, K.FWB, K.FWP, K.W1, K.FWW];
+function startNY(){ st.ny = { t0: t, rockets: [], sparks: [], flashes: [], streaks: [], next: t + 0.3 }; st.nyNight = true; st.nightGo = true; st.dir = 1; if (st.tod < 1.6) st.tod = 2; st.music = null; st.cabTalk = null;
+  if (['tree', 'man', 'nose', 'carrot'].includes(bird.st)) { if (bird.st === 'carrot' || bird.st === 'nose') { carrot.st = 'face'; bird.carry = false; } bird.task = null;
+    bird.fly = { a: birdXY(), b: { x: -24, y: 8 }, t0: t, dur: 2.4, away: true, lift: 6 }; bird.st = 'fly'; bird.f = -1; }
+  if (st.snowState === 'full') { st.snowState = 'falling'; S.br.forEach(b => { b.fallAt = t + 0.3 + rnd() * 1.2 + (b.y / 110) * 0.5; }); }
+  if (['hidden0', 'peek', 'hide', 'inTree', 'reveal', 'revealed'].includes(bub.st)) bub.st = 'away'; }
+function launch(){ const ny = st.ny, x = 20 + rnd() * 216, ty = 10 + rnd() * 42, y0 = 104, r = rnd();
+  ny.rockets.push({ x, y: y0, vx: (rnd() - 0.5) * 10, vy: -Math.sqrt(2 * 40 * (y0 - ty)), trail: [], type: r < 0.36 ? 'gold' : r < 0.72 ? 'multi' : r < 0.86 ? 'ring' : 'crackle', c: FWC()[Math.floor(rnd() * 6)] });
+  const rk = ny.rockets[ny.rockets.length - 1], fl = -rk.vy / 40, wh = rnd() < 0.5 && AU.act.length < 12; rk.snd = sfx('launch', wh ? fl : 0.6, 30, panX(x), fl, wh); }
+function explode(r){ const ny = st.ny, ty = r.type, n = ty === 'ring' ? 34 : ty === 'crackle' ? 24 : 46 + Math.floor(rnd() * 26), cols = FWC();
+  if (r.snd) { r.snd(AU.c.currentTime + 0.03); r.snd = null; }   // kvílení utichne, bouchne to a prská
+  { const pn = panX(r.x); sfx('bang', 1.2, 34, pn, ty === 'gold' ? 1.1 : 0.9);
+    if (ty === 'crackle') sfx('crackle', 1.9, 24, pn, 1.3, 0.05); else if (ty === 'gold' || rnd() < 0.4) sfx('crackle', 2.2, 18, pn, ty === 'gold' ? 0.6 : 0.4, 0.3); }
+  for (let k = 0; k < n; k++) { const ang = ty === 'ring' ? k / n * Math.PI * 2 : rnd() * Math.PI * 2, sp = ty === 'ring' ? 24 : ty === 'gold' ? 12 + rnd() * 20 : ty === 'crackle' ? 8 + rnd() * 14 : 16 + rnd() * 24;
+    const c = ty === 'gold' ? (rnd() < 0.6 ? K.W1 : K.W2) : ty === 'multi' ? cols[Math.floor(rnd() * 6)] : ty === 'crackle' ? K.FWW : r.c;
+    ny.sparks.push({ x: r.x, y: r.y, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp * 0.85, a: 0, life: ty === 'gold' ? 2.2 + rnd() * 1.3 : ty === 'multi' ? 0.8 + rnd() * 0.6 : ty === 'ring' ? 1.2 + rnd() * 0.3 : 0.45 + rnd() * 0.35,
+      c, g: ty === 'gold' ? 12 : 22, drag: ty === 'gold' ? 1.4 : 0.9, tw: ty === 'gold' || ty === 'crackle', glit: ty === 'gold' }); }
+  ny.flashes.push({ x: r.x, y: r.y, t0: t, c: ty === 'gold' ? K.W1 : r.c }); }
+function formBubak(){ const ny = st.ny; const bx0 = 128 - 22, by0 = 10;
+  BUBAK.forEach((row, j) => { for (let i = 0; i < BW; i++) { const ch = row[i]; if (ch !== 'W' && ch !== 's') continue;
+    for (let dj = 0; dj < 3; dj++) for (let di = 0; di < 3; di++) { if ((di + dj) % 2) continue; const x = bx0 + i * 3 + di, y = by0 + j * 3 + dj;
+      ny.sparks.push({ form: true, tx: x, ty: y, x, y, vx: 0, vy: 0, a: 0, life: 3 + rnd() * 1, c: ch === 's' ? K.W1 : (rnd() < 0.8 ? K.FWW : K.W1), tw: rnd() < 0.3, g: 0, drag: 0 }); } } }); }
+function makeSheet(){ const ny = st.ny; ny.sheet = [];
+  for (let by = 0; by < H / 4; by++) for (let bx = 0; bx < W / 4; bx++) ny.sheet.push({ x: bx * 4, y: by * 4, vy: 0, rel: t + 0.6 + (1 - by / (H / 4)) * 0.8 + rnd() * 1.7 }); }
+const notes = [];
+const LYR = (() => { const raw = typeof window.PISEN === 'string' ? window.PISEN : '';
+  const l = raw.split('\n').map(x => x.trim()).filter(x => x && !x.startsWith('(') && !x.startsWith('//') && !x.startsWith('#'));
+  return l.length ? l : ['♪ ♫ ♪ ♫ ♪', '♫ ♪ ♫ ♪', '♪ ♫ ♪ ♫ ♪ ♫']; })();
+const BANNERS = ['né-se-em Va-ám', 'fu-jo-o-viny...', 'hó-blů-uj-teee!'];
+function startMusic(){ if (!st.music) st.music = { t0: t, i: 0, lt0: t + 0.8, end: 0, nextNote: t }; }
+const bird = { st: 'tree', i: 0, hop: -1, next: 2, from: 0, to: 0, t0: 0, f: -1, fly: null, carry: false };
+const bub = { st: 'hidden0', at: 5, t0: 0, x: 0, y: 0, fly: null };
+const carrot = { st: 'face', t0: 0, x: 0, y: 0 };
+const broom = { waveT: -9 };
+const drips = [];
+const CYC = 38;
+function cabinP(tt){ const ph = ((tt % CYC) + CYC) % CYC, e = u => u * u * (3 - 2 * u);
+  if (ph < 16) return { p: e(ph / 16), m: 1 }; if (ph < 19) return { p: 1, m: 0 }; if (ph < 35) return { p: 1 - e((ph - 19) / 16), m: -1 }; return { p: 0, m: 0 }; }
+const ease = u => u * u * (3 - 2 * u);
+const sway = (b, u) => Math.round(Math.pow(u, 2) * 1.2 * Math.sin(t * b.w + b.ph));
+const snowLvl = b => b.lvl * (1 - st.melt * 0.85);
+function perchPos(i){ const b = S.perch, c = b.cols[clamp(Math.round(i), 0, b.L)];
+  return { x: TCX + b.side * c.i, y: c.y - Math.round(c.sn * snowLvl(b)) - 1 + sway(b, c.u) }; }
+
+// ---------- sněhulák (geometrie podle tání) ----------
+function smGeom(){ const m = st.melt, s = 1 - 0.8 * m, sx = 1 + 0.45 * m, sy = 1 - 0.5 * m;
+  const r1 = 5.6 * s, r2 = 4.2 * s, r3 = 3.3 * s;
+  const c1y = SM.b - r1 * sy + 0.5, c2y = c1y - r1 * sy - r2 * sy + 1.2, c3y = c2y - r2 * sy - r3 * sy + 1;
+  return { m, s, sx, sy, r1, r2, r3, c1y, c2y, c3y, potY: Math.round(c3y - r3 * sy - 0.2) }; }
+const manPos = () => { const g = smGeom(); return { x: SM.x, y: g.m < 0.85 ? g.potY - 4 : SM.b - 5 }; };
+const noseXY = () => { const g = smGeom(); return { x: SM.x + 1, y: Math.round(g.c3y) }; };
+
+// ---------- sluníčko a měsíc putují ----------
+function sunPos(){ const f = clamp(st.tod / 1.1, 0, 1); return { x: Math.round(128 + 78 * f), y: Math.round(14 + 58 * Math.pow(f, 1.5)) }; }
+function moonPos(){ const f = clamp((st.tod - 0.9) / 1.1, 0, 1), d = clamp(st.nightClock / 45, 0, 1) * f;
+  return { x: Math.round(96 + 64 * f + 52 * d), y: Math.round(68 - 48 * (1 - (1 - f) * (1 - f)) - 4 * Math.sin(Math.PI * d)) }; }
+
+// ---------- akce ----------
+function flyBird(target){ const a = birdXY(), b = target === 'man' ? manPos() : target === 'tree' ? perchPos(Math.round(S.perch.L * 0.65)) : target;
+  bird.fly = { a, b, t0: t, dur: target === 'away' || target.away ? 2.6 : 2.3, to: target }; bird.st = 'fly'; bird.f = b.x < a.x ? -1 : 1; }
+function birdXY(){
+  if (bird.st === 'fly') { const F = bird.fly, u = clamp((t - F.t0) / F.dur, 0, 1), e = ease(u); return { x: F.a.x + (F.b.x - F.a.x) * e, y: F.a.y + (F.b.y - F.a.y) * e - Math.sin(Math.PI * e) * (F.lift ?? 22) }; }
+  if (bird.st === 'man') return manPos();
+  if (bird.st === 'carrot') return { x: carrot.x - 2, y: carrot.y - 3 };
+  if (bird.st === 'nose') { const n = noseXY(); return { x: n.x + 8, y: n.y + 2 + Math.round(Math.sin(t * 9)) }; }
+  if (bird.st === 'away') return { x: -20, y: 20 };
+  let i = bird.i; if (bird.hop >= 0) i = bird.from + (bird.to - bird.from) * bird.hop; return perchPos(i); }
+function keepDay(){ if (st.tod === 0) st.holdUntil = Math.max(st.holdUntil, t + 12); }
+function clickTree(){ keepDay();
+  if (bird.st === 'tree') { flyBird('man'); if (bub.st === 'peek') { bub.st = 'hide'; bub.t0 = t; } return; }
+  if (st.snowState === 'full' && st.melt < 0.3) { st.snowState = 'falling'; S.br.forEach(b => { b.fallAt = t + rnd() * 1.4 + (b.y / 110) * 0.6; });
+    if (['hidden0', 'peek', 'hide', 'inTree'].includes(bub.st)) { bub.st = 'reveal'; bub.t0 = t + 1.6; } } }
+function clickBub(){ keepDay();
+  if (bub.st === 'peek') { if (bird.st === 'tree') flyBird('man'); bub.st = 'hide'; bub.t0 = t; return; }
+  if (bub.st === 'revealed') { bub.st = 'talk'; bub.t0 = t; } }
+function clickMan(){ keepDay(); if (st.melt > 0.5) return;
+  if (carrot.st === 'face') { const n = noseXY(); sfx('pjong', 0.9, 99); carrot.st = 'falling'; carrot.t0 = t; carrot.x0 = n.x + 2; carrot.y0 = n.y; carrot.x = SM.x + 15; carrot.y = SM.b + 1; return; }
+  broom.waveT = t; }
+function clickBird(){ keepDay();
+  if (bird.st === 'tree') { clickTree(); return; }
+  if (bird.st === 'man' && carrot.st === 'ground') { flyBird({ x: carrot.x - 2, y: carrot.y - 3 }); bird.fly.toCarrot = true; bird.fly.lift = 8; bird.fly.dur = 1.2; return; }
+  if (bird.st === 'man') bird.hopT = t; }
+function clickSun(){ if (st.nightGo || st.tod > 0.2) return; st.meltT = Math.min(1, st.meltT + 0.2); st.sunPulse = t; keepDay(); }
+function clickMoon(){ if (st.tod > 0.9 && !st.music && !st.nyNight && !st.ny) st.dir = -1; }
+function clickCabin(){ keepDay(); st.cabTalk = { t0: t, txt: st.tod < 1 ? 'néédobrovolné vstupné' : 'příští stanice: strašný nový rok' }; }
+
+// ---------- aktualizace ----------
+function update(dt){
+  if (st.horrorT && t > st.horrorT && !st.horS) { st.horS = true; rngEl.disabled = true; scrub.hidden = true;   // přání: od teď se na nic neklepe
+    if (auOK()) { const n0 = AU.c.currentTime + 0.03; AU.mel = SND.meluzina(AU.o, n0); SND.ghost(AU.o, n0 + 0.5); SND.laugh(AU.o, n0 + 3.6); } }
+  if (st.horrorT && !st.offT && t - st.horrorT > 9.2) { st.offT = t; tvOffStart(); }   // zhasne jako televize v Má narozeniny
+  if (st.offT) { if (t > st.offT + 1 && cv.classList.contains('tvoff')) cv.classList.remove('tvoff'); return; }
+  ambient();
+  { const R = (st.nyT - vnow()) / 1000, inWin = R > 0 && R <= 1012;
+    if (inWin && !st.ny) { if (!st.nyNight) { st.nyNight = true; st.music = null; } st.nightGo = true; if (st.dir < 0) st.dir = 1; }
+    else if (!st.ny && st.nyNight && R > 1012) st.nyNight = false;
+    if (R <= 0 && R > -300 && !st.ny) startNY(); }
+  if (st.ny) { const ny = st.ny, e = t - ny.t0;
+    if (e < 18 && t > ny.next) { launch(); ny.next = t + Math.max(0.1, 1.2 * Math.exp(-e / 5)); }   // 18 s a stupňuje se
+    if (e >= 23 && !ny.last) { ny.last = { x: 128, y: 104, vy: -Math.sqrt(2 * 40 * (104 - 38)), trail: [] }; ny.last.snd = sfx('launch', 2.4, 99, 0, -ny.last.vy / 40, true, 1.6); }   // poslední rachejtle po dozvuku
+    if (ny.last && !ny.boomT) { const r = ny.last; r.y += r.vy * dt; r.vy += 40 * dt; r.trail.push([r.x + Math.round(rnd() - 0.5), r.y]); if (r.trail.length > 14) r.trail.shift();
+      if (r.vy >= -3) { ny.boomT = t; formBubak(); makeSheet(); if (r.snd) r.snd(AU.c.currentTime + 0.03);
+        sfx('bang', 3, 99, 0, 2.2); } }
+    if (ny.boomT && t - ny.boomT > 5.4 && !ny.windT) { ny.windT = t; sfx('gust', 4.6, 99, 4.6); for (const sp of ny.sparks) if (sp.form) { sp.wind = sp.tx < 128 ? -1 : 1; sp.wd = Math.abs(sp.tx - 128) < 6 ? rnd() * 0.3 : rnd() * 0.7; sp.a = 0; } }
+    if (ny.windT && t - ny.windT < 3.4 && rnd() < 0.6) { const d = rnd() < 0.5 ? -1 : 1; ny.streaks.push({ x: 128 + d * rnd() * 30, y: 8 + rnd() * 60, vx: d * (120 + rnd() * 80), len: 5 + Math.floor(rnd() * 6), a: 0 }); }
+    for (const w of ny.streaks) { w.a += dt; w.x += w.vx * dt; }
+    ny.streaks = ny.streaks.filter(w => w.a < 0.7);
+    if (ny.sheet) { for (const b of ny.sheet) if (t > b.rel) { b.vy += 170 * dt; b.y += b.vy * dt; } ny.sheet = ny.sheet.filter(b => b.y < H + 4); }
+    if (ny.windT && t - ny.windT > 3.8 && !ny.dawn) { ny.dawn = true; st.dir = -1; }
+    for (const r of ny.rockets) { r.x += r.vx * dt; r.y += r.vy * dt; r.vy += 40 * dt; r.trail.push([r.x, r.y]); if (r.trail.length > 6) r.trail.shift(); if (r.vy >= -3) { explode(r); r.done = true; } }
+    ny.rockets = ny.rockets.filter(r => !r.done);
+    const n0 = ny.sparks.length;
+    for (let k = 0; k < n0; k++) { const sp = ny.sparks[k];
+      if (sp.form) { if (!sp.wind || t - ny.windT < sp.wd) continue;   // bubák visí nad horami, pak ho vítr rozfouká
+        sp.a += dt; sp.vx += sp.wind * (22 + Math.abs(sp.tx - 128) * 0.9) * dt; sp.vy = Math.sin(t * 5 + sp.tx * 0.4) * 6 - 2; sp.x += sp.vx * dt; sp.y += sp.vy * dt; continue; }
+      sp.a += dt; sp.vx *= 1 - sp.drag * dt; sp.vy += sp.g * dt; sp.x += sp.vx * dt; sp.y += sp.vy * dt;
+      if (sp.glit && rnd() < 0.06 && ny.sparks.length < 2600) ny.sparks.push({ x: sp.x, y: sp.y, vx: 0, vy: 3, g: 6, life: 0.7, a: 0, c: K.W2, drag: 0, tw: true }); }
+    ny.sparks = ny.sparks.filter(sp => sp.form ? (!sp.wind || (sp.a < sp.life && sp.x > -4 && sp.x < W + 4)) : (sp.a < sp.life && sp.y < 108));
+    ny.flashes = ny.flashes.filter(f => t - f.t0 < 0.25); }
+  // den → noc za ~22 s; měsícem zpět
+  if (st.dir > 0) {
+    if (st.nightGo) st.tod = Math.min(2, st.tod + dt * 2 / TRANS);
+    else if (t > st.holdUntil && st.meltT < 1) { st.meltT = 1; st.autoMelt = true; }   // den vždy končí táním sněhuláka
+  } else { st.tod = Math.max(0, st.tod - dt * 2 / BACK); if (st.tod === 0) { st.dir = 1; st.holdUntil = t + HOLD; st.nightClock = 0;
+    st.nightGo = false; st.fujDone = false; st.meltDone = false; st.autoMelt = false; st.meltT = 0; st.cycleDone = false;
+    if (st.ny) { st.ny = null; st.nyNight = false; st.nyT = nyTarget(vnow()); st.hmT = t; st.nyDone = true; st.horrorT = t + 3.9; st.planes = [];
+      if (bird.st === 'away') { if (carrot.st === 'taken') carrot.st = 'face'; bird.fly = { a: { x: W + 14, y: 26 }, b: perchPos(Math.round(S.perch.L * 0.65)), t0: t, dur: 3, to: 'tree' }; bird.st = 'fly'; bird.f = -1; } }
+    if (!st.bubLeftTree && !st.nyDone) { bub.st = 'hidden0'; bub.at = t + 4; } else bub.st = 'away'; } }
+  if (st.tod >= 2) st.nightClock += dt;
+  const night = clamp((st.tod - 1.2) / 0.6, 0, 1);
+  for (const q of S.wins) if (t > q.next) { q.on = rnd() < 0.8; q.next = t + 5 + rnd() * 15; }
+  for (const s of S.smokeSrc) if (t > s.next) { S.parts.push({ x: s.x, y: s.y, a: 0, life: 3 + rnd() * 1.5, sd: rnd() * 6 }); s.next = t + 0.35 + rnd() * 0.25; }
+  for (const p of S.parts) { p.a += dt; p.x += (1.6 + p.a * 0.9 + Math.sin(p.a * 1.5 + p.sd) * 0.8) * dt; p.y -= 3.2 * dt; }
+  S.parts = S.parts.filter(p => p.a < p.life);
+  const V = [4, 7, 12], A = [0.5, 1, 1.8], heavy = t < st.heavyUntil;
+  for (const f of S.flakes) { f.y += V[f.l] * dt * (heavy ? 1.3 : 1); f.x += (0.8 + Math.cos(t * (0.7 + f.l * 0.3) + f.ph) * A[f.l]) * dt;
+    if (f.y > H + 2) { f.y = -2; f.x = rnd() * W; } if (f.x > W + 2) f.x -= W + 4; }
+  // hejno ptáků ve dne, padající hvězda v noci
+  if (!st.flock && st.tod < 0.6 && t > st.nextFlock) { const d = rnd() < 0.5 ? 1 : -1, n = 5 + Math.floor(rnd() * 4), birds = [];
+    for (let i = 0; i < n; i++) birds.push({ dx: -i * 4 * d + (rnd() - 0.5) * 3, dy: (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 2 + (rnd() - 0.5) * 2, ph: rnd() * 6 });
+    st.flock = { x: d > 0 ? -6 : W + 6, y: 16 + rnd() * 22, d, v: 18 + rnd() * 6, birds }; }
+  if (st.flock) { st.flock.x += st.flock.d * st.flock.v * dt; if (st.flock.x < -50 || st.flock.x > W + 50) { st.flock = null; st.nextFlock = t + 14 + rnd() * 16; } }
+  if (!st.shoot && night > 0.8 && t > st.nextShoot) { const dir = rnd() < 0.5 ? 1 : -1, ang = 0.35 + rnd() * 0.3;
+    st.shoot = { x: 20 + rnd() * 200, y: 3 + rnd() * 18, dx: Math.cos(ang) * dir, dy: Math.sin(ang), v: 110 + rnd() * 50, len: 26 + rnd() * 22, t0: t }; }
+  if (st.shoot && t - st.shoot.t0 > st.shoot.len / st.shoot.v + 0.9) { st.shoot = null; st.nextShoot = t + 6 + rnd() * 10; }
+  // tání sluncem a návrat sněhu v noci
+  if (st.tod > 1.4 && !['flyin', 'fuj', 'flyoff2'].includes(bub.st)) st.meltT = 0;
+  const pm = st.melt; st.melt += clamp(st.meltT - st.melt, -dt / 10, dt * (st.autoMelt && st.meltT >= 1 ? 0.14 : 0.3));
+  if (st.autoMelt && st.melt < 0.99 && st.melt > pm && Math.floor(t * 1.6) !== Math.floor((t - dt) * 1.6)) st.sunPulse = t;
+  if (st.melt > pm && rnd() < 0.6) { const g = smGeom(); drips.push({ x: SM.x + (rnd() - 0.5) * 8 * g.sx, y: g.c2y + (rnd() - 0.2) * 8, vy: 0 });
+    const b = S.br[Math.floor(rnd() * S.br.length)]; drips.push({ x: TCX + b.side * Math.floor(rnd() * b.L), y: b.y, vy: 0 }); }
+  for (const d of drips) { d.vy += 60 * dt; d.y += d.vy * dt; }
+  for (let i = drips.length - 1; i >= 0; i--) if (drips[i].y > 117) drips.splice(i, 1);
+  if (st.melt >= 0.995) st.meltDone = true;
+  if (st.meltDone && !st.fujDone && !['talk', 'flyoff', 'reveal'].includes(bub.st)) { const inTree = ['peek', 'hide', 'inTree', 'hidden0', 'revealed'].includes(bub.st);
+    if (bub.st === 'revealed') st.bubLeftTree = true;
+    bub.fly = { a: inTree ? { x: BUBX, y: BUBY } : { x: W + 16, y: 52 }, b: { x: SM.x + 18, y: SM.b - 20 }, dur: 2.6 }; bub.st = 'flyin'; bub.t0 = t; st.fujDone = true;
+    if (bird.st === 'man') flyBird('tree'); }
+  // v noci: spadlou mrkev vždy vezme ptáček, vrátí ji sněhulákovi a vrátí se, kde byl
+  if (st.tod >= 1 && st.melt < 0.05 && carrot.st === 'ground' && (bird.st === 'tree' || bird.st === 'man')) { bird.home = bird.st; bird.task = 'return';
+    flyBird({ x: carrot.x - 2, y: carrot.y - 3 }); bird.fly.toCarrot = true; bird.fly.lift = 10; bird.fly.dur = 1.5; }
+  if (bird.st === 'man' && st.melt > 0.5) flyBird('tree');
+  // sníh opadává ze smrku a zase přibývá
+  if (st.snowState === 'falling') { let all = true;
+    for (const b of S.br) { if (b.lvl > 0 && t > b.fallAt) { const lv = snowLvl(b);
+        for (const c of b.cols) { const sn = Math.round(c.sn * lv); for (let k = 0; k < sn; k++) { const x = TCX + b.side * c.i, y = c.y - k - 1 + sway(b, c.u);
+          S.fall.push({ x, y, vx: b.side * (0.5 + rnd() * 1.5), vy: -rnd() * 4, c: k === sn - 1 ? K.GHI : (k === 0 ? K.GSH : K.GS), stop: 112 + rnd() * 7 }); } }
+        b.lvl = 0; }
+      if (b.lvl > 0) all = false; }
+    if (all) { st.snowState = 'bare'; st.bareT = t; } }
+  if (st.snowState === 'bare' && st.tod >= 1.3 && !st.lights) st.lights = { t0: t };   // ozdoby se rozsvítí jen v noci
+  if (st.tod < 1.0 && st.lights) st.lights = null;
+  const nightNow = st.tod > 1.3;
+  if (st.snowState === 'bare' && !st.ny && t - st.bareT > (nightNow ? 32 : 18) && !['revealed', 'talk', 'reveal'].includes(bub.st)) { let done = true;
+    for (const b of S.br) { b.lvl = Math.min(1, b.lvl + dt / (nightNow ? 24 : 14)); if (b.lvl < 1) done = false; } if (done) { st.snowState = 'full'; st.lights = null; } }
+  for (const p of S.fall) { p.vy += 70 * dt; p.x += p.vx * dt; p.y += p.vy * dt; }
+  S.fall = S.fall.filter(p => p.y < p.stop);
+  // mrkev
+  if (carrot.st === 'falling' && t - carrot.t0 > 0.7) carrot.st = 'ground';
+  // ptáček
+  if (bird.st === 'tree') { const L = S.perch.L;
+    if (bird.hop < 0 && t > bird.next) { let to = bird.i + (rnd() < 0.5 ? -2 : 2); if (to < Math.round(L * 0.4)) to = bird.i + 2; if (to > Math.round(L * 0.9)) to = bird.i - 2;
+      bird.from = bird.i; bird.to = to; bird.f = (to - bird.i) * S.perch.side < 0 ? -1 : 1; bird.hop = 0; bird.t0 = t; }
+    if (bird.hop >= 0) { bird.hop = (t - bird.t0) / 0.3; if (bird.hop >= 1) { bird.i = bird.to; bird.hop = -1; bird.next = t + 0.8 + rnd() * 2.6; } } }
+  if (bird.st === 'fly' && t - bird.fly.t0 >= bird.fly.dur) { const F = bird.fly;
+    if (F.toCarrot) { bird.st = 'carrot'; bird.t0 = t; bird.f = 1; }
+    else if (F.toNose) { bird.st = 'nose'; bird.t0 = t; bird.f = -1; }
+    else if (F.away) { bird.st = 'away'; bird.carry = false; }
+    else { bird.st = F.to; bird.f = F.to === 'man' ? 1 : -1; bird.hop = -1; bird.next = t + 1.5; if (bird.st === 'tree') bird.i = Math.round(S.perch.L * 0.65); } }
+  const toNose = (a, dur) => { const n = noseXY(); bird.fly = { a, b: { x: n.x + 8, y: n.y + 2 }, t0: t, dur, toNose: true, lift: 8 }; bird.st = 'fly'; bird.f = -1; };
+  if (bird.st === 'carrot' && t - bird.t0 > 0.6) { carrot.st = 'taken'; bird.carry = true;
+    if (bird.task === 'return') toNose(birdXY(), 1.3);
+    else { bird.fly = { a: birdXY(), b: { x: -24, y: 14 }, t0: t, dur: 3, away: true, lift: 10 }; bird.st = 'fly'; bird.f = -1; } }
+  if (bird.st === 'nose' && t - bird.t0 > 0.6) { carrot.st = 'face'; bird.carry = false; bird.task = null; flyBird(bird.home === 'man' ? 'man' : 'tree'); }
+  if (bird.st === 'away' && st.tod >= 2 && st.melt < 0.05 && !st.ny) { if (carrot.st === 'taken') { bird.home = 'tree'; bird.task = 'return'; bird.carry = true; toNose({ x: W + 14, y: 26 }, 3.2); }
+    else { bird.fly = { a: { x: W + 14, y: 26 }, b: perchPos(Math.round(S.perch.L * 0.65)), t0: t, dur: 3, to: 'tree' }; bird.st = 'fly'; bird.f = -1; } }
+  // bubák
+  if (bub.st === 'hidden0' && t > bub.at && st.tod < 1.2) { bub.st = 'peek'; bub.t0 = t; }
+  if (bub.st === 'hide' && t - bub.t0 > 1) bub.st = 'inTree';
+  if (bub.st === 'reveal' && t > bub.t0) { bub.st = 'revealed'; bub.t0 = t; }
+  if (bub.st === 'talk' && t - bub.t0 > 5) { st.bubLeftTree = true; bub.st = 'flyoff'; bub.t0 = t; bub.fly = { a: { x: BUBX, y: BUBY }, b: { x: W + 24, y: BUBY - 34 }, dur: 2.2 }; }
+  if (bub.st === 'flyoff' && t - bub.t0 > bub.fly.dur) bub.st = 'away';
+  if (bub.st === 'flyin' && t - bub.t0 > bub.fly.dur) { bub.st = 'fuj'; bub.t0 = t; }
+  if (bub.st === 'fuj' && t - bub.t0 > 2.6) { bub.st = 'flyoff2'; bub.t0 = t; bub.fly = { a: { x: SM.x + 18, y: SM.b - 20 }, b: { x: -24, y: 30 }, dur: 2.4 }; }
+  if (bub.st === 'flyoff2' && t - bub.t0 > bub.fly.dur) { bub.st = 'away'; st.cycleDone = true; st.nightGo = true; st.autoMelt = false; st.heavyUntil = t + 28; startMusic(); }
+  // letadla s transparenty (ve dne, po čase)
+  if (!st.planes.length && st.tod < 0.4 && t > st.nextPlanes && !st.nyDone && new Date(vnow()).getMonth() === 11) { st.planes = BANNERS.map((txt, k) => ({ txt, d: k === 1 ? -1 : 1, y: 7 + k * 13, x: k === 1 ? W + 2 : -14, v: 19, start: t + k * 5, ph: rnd() * 6 }));
+    if (auOK()) st.planes.forEach((p, k) => { const te = (p.d > 0 ? W + 16 - p.x : p.x + 16) / p.v, x1 = p.x + p.d * p.v * te;
+      try { SND.plane(AU.o, AU.c.currentTime + 0.05 + (p.start - t), te + 2.5, te, panX(clamp(p.x, 0, W)), panX(clamp(x1, 0, W)), [92, 99, 106][k]); } catch (e) {} }); }
+  for (const p of st.planes) if (t > p.start) p.x += p.d * p.v * dt;
+  if (st.planes.length) { st.planes = st.planes.filter(p => { const bw = textW(p.txt) + 30; return p.d > 0 ? p.x - bw < W + 4 : p.x + 12 + bw > -4; }); if (!st.planes.length) st.nextPlanes = t + 70; }
+  // muzika z domečku lanovky
+  const mu = st.music;
+  if (mu) { if (!mu.end && t > mu.nextNote) { const s0 = S.station; notes.push({ x: s0.x + 2 + rnd() * (s0.w - 6), y: s0.top - 2, vx: (rnd() - 0.5) * 7, vy: -(7 + rnd() * 5), a: 0, life: 3 + rnd(), g: rnd() < 0.6 ? '♪' : '♫', c: rnd() < 0.5 ? K.W1 : K.GHI, ph: rnd() * 6 }); mu.nextNote = t + 0.28; }
+    if (!mu.end && mu.i < LYR.length && t - mu.lt0 > 1 + [...LYR[mu.i]].length / 22 + 2.4) { mu.i++; mu.lt0 = t; if (mu.i >= LYR.length) mu.end = t; }
+    if (mu.end && t - mu.end > 3) st.music = null; }
+  for (const n of notes) { n.a += dt; n.x += (n.vx + Math.sin(n.a * 3 + n.ph) * 4) * dt; n.y += n.vy * dt; }
+  for (let i = notes.length - 1; i >= 0; i--) if (notes[i].a > notes[i].life) notes.splice(i, 1);
+}
+
+// ---------- kreslení ----------
+const PERCH = ['..KK..', '.KKKG.', 'KRRGGK', '.RRRGK', '..RR..'];
+const FLY = [['....GG.', '...GG..', '.KKG...', 'KRRGGGK', '.RRR...'], ['.......', '.KK....', 'KRRGGGK', '.RRGG..', '...GG..']];
+// bubák podle obrázku z webu: lebka s velkýma očima, bez svíčky
+const BUBAK = [
+  '.....WWWWW.....',
+  '...WWWWWWWWWW..',
+  '..WWWWWWWWWWWW.',
+  '.WWWWWWWWWWWWWs',
+  '.WWEEEWWWWWWWWs',
+  'WWEEEEEWWWEEEWs',
+  'WWEEEEEWWEEEEEs',
+  'WWEEEEEWWEEEEEs',
+  'WWWEEEWWWEEEEWs',
+  'WWWWWWWWWWEEWWs',
+  '.WWWWWEWEWWWWs.',
+  '.WWWWWWWWWWWWs.',
+  '..WWWWEEWWWWs..',
+  '..WWWWWWWWWWs..',
+  '...WsWWWsWWs...',
+  '....W..W..W....'];
+const BW = 15, BH = BUBAK.length;
+// Santova čepice (řádek 0 = lem na temeni)
+const HAT = [
+  '...........ww..',
+  '.........RRww..',
+  '.......RRRD....',
+  '.....RRRRRD....',
+  '....RRRRRRD....',
+  '...RRRRRRRRD...',
+  '..wwWwwWwwWww..'];
+const BUBX = TCX - 7, BUBY = 63;
+
+// ---------- pixelové písmo s českou diakritikou ----------
+// 7 řádků: 0 akcent, 1 horní dotah / verzálky, 2–5 malá písmena, 6 spodní dotah
+const FONT = {
+  a: ['...', '...', '##.', '.##', '#.#', '###', '...'], b: ['...', '#..', '###', '#.#', '#.#', '###', '...'], c: ['...', '...', '.##', '#..', '#..', '.##', '...'],
+  d: ['...', '..#', '###', '#.#', '#.#', '###', '...'], e: ['...', '...', '.#.', '###', '#..', '.##', '...'], f: ['...', '.##', '.#.', '###', '.#.', '.#.', '...'],
+  g: ['...', '...', '.##', '#.#', '###', '..#', '##.'], h: ['...', '#..', '###', '#.#', '#.#', '#.#', '...'], i: ['.', '#', '.', '#', '#', '#', '.'],
+  j: ['..', '.#', '..', '.#', '.#', '.#', '#.'], k: ['...', '#..', '#.#', '##.', '#.#', '#.#', '...'], l: ['..', '#.', '#.', '#.', '#.', '.#', '..'],
+  m: ['.....', '.....', '##.#.', '#.#.#', '#.#.#', '#.#.#', '.....'], n: ['...', '...', '##.', '#.#', '#.#', '#.#', '...'], o: ['...', '...', '.#.', '#.#', '#.#', '.#.', '...'],
+  p: ['...', '...', '##.', '#.#', '##.', '#..', '#..'], q: ['...', '...', '.##', '#.#', '.##', '..#', '..#'], r: ['...', '...', '#.#', '##.', '#..', '#..', '...'],
+  s: ['...', '...', '.##', '#..', '..#', '##.', '...'], t: ['...', '.#.', '###', '.#.', '.#.', '.##', '...'], u: ['...', '...', '#.#', '#.#', '#.#', '###', '...'],
+  v: ['...', '...', '#.#', '#.#', '#.#', '.#.', '...'], w: ['.....', '.....', '#...#', '#.#.#', '#.#.#', '.#.#.', '.....'], x: ['...', '...', '#.#', '.#.', '.#.', '#.#', '...'],
+  y: ['...', '...', '#.#', '#.#', '.##', '..#', '##.'], z: ['...', '...', '###', '.#.', '#..', '###', '...'],
+  'í': ['.#', '#.', '..', '#.', '#.', '#.', '..'], 'ď': ['...#', '..#.', '###.', '#.#.', '#.#.', '###.', '....'], 'ť': ['..#', '.#.', '###', '.#.', '.#.', '.##', '...'],
+  A: ['...', '.#.', '#.#', '###', '#.#', '#.#', '...'], B: ['...', '##.', '#.#', '##.', '#.#', '##.', '...'], C: ['...', '.##', '#..', '#..', '#..', '.##', '...'],
+  D: ['...', '##.', '#.#', '#.#', '#.#', '##.', '...'], E: ['...', '###', '#..', '##.', '#..', '###', '...'], F: ['...', '###', '#..', '##.', '#..', '#..', '...'],
+  G: ['...', '.##', '#..', '#.#', '#.#', '.##', '...'], H: ['...', '#.#', '#.#', '###', '#.#', '#.#', '...'], I: ['...', '###', '.#.', '.#.', '.#.', '###', '...'],
+  J: ['...', '..#', '..#', '..#', '#.#', '.#.', '...'], K: ['...', '#.#', '#.#', '##.', '#.#', '#.#', '...'], L: ['...', '#..', '#..', '#..', '#..', '###', '...'],
+  M: ['.....', '#...#', '##.##', '#.#.#', '#...#', '#...#', '.....'], N: ['....', '#..#', '##.#', '#.##', '#..#', '#..#', '....'], O: ['...', '.#.', '#.#', '#.#', '#.#', '.#.', '...'],
+  P: ['...', '##.', '#.#', '##.', '#..', '#..', '...'], Q: ['...', '.#.', '#.#', '#.#', '#.#', '.#.', '..#'], R: ['...', '##.', '#.#', '##.', '#.#', '#.#', '...'],
+  S: ['...', '.##', '#..', '.#.', '..#', '##.', '...'], T: ['...', '###', '.#.', '.#.', '.#.', '.#.', '...'], U: ['...', '#.#', '#.#', '#.#', '#.#', '###', '...'],
+  V: ['...', '#.#', '#.#', '#.#', '.#.', '.#.', '...'], W: ['.....', '#...#', '#...#', '#.#.#', '#.#.#', '.#.#.', '.....'], X: ['...', '#.#', '#.#', '.#.', '#.#', '#.#', '...'],
+  Y: ['...', '#.#', '#.#', '.#.', '.#.', '.#.', '...'], Z: ['...', '###', '..#', '.#.', '#..', '###', '...'],
+  0: ['...', '###', '#.#', '#.#', '#.#', '###', '...'], 1: ['..', '.#', '##', '.#', '.#', '.#', '..'], 2: ['...', '##.', '..#', '.#.', '#..', '###', '...'],
+  3: ['...', '##.', '..#', '.#.', '..#', '##.', '...'], 4: ['...', '#.#', '#.#', '###', '..#', '..#', '...'], 5: ['...', '###', '#..', '##.', '..#', '##.', '...'],
+  6: ['...', '.##', '#..', '###', '#.#', '###', '...'], 7: ['...', '###', '..#', '.#.', '.#.', '.#.', '...'], 8: ['...', '###', '#.#', '###', '#.#', '###', '...'],
+  9: ['...', '###', '#.#', '###', '..#', '##.', '...'],
+  '.': ['.', '.', '.', '.', '.', '#', '.'], ',': ['.', '.', '.', '.', '.', '#', '#'], '!': ['.', '#', '#', '#', '.', '#', '.'], '?': ['...', '##.', '..#', '.#.', '...', '.#.', '...'],
+  '-': ['..', '..', '..', '..', '##', '..', '..'], ':': ['.', '.', '.', '#', '.', '#', '.'], ';': ['.', '.', '.', '#', '.', '#', '#'], "'": ['.', '#', '#', '.', '.', '.', '.'],
+  '"': ['...', '#.#', '#.#', '...', '...', '...', '...'], '(': ['..', '.#', '#.', '#.', '#.', '.#', '..'], ')': ['..', '#.', '.#', '.#', '.#', '#.', '..'],
+  '♪': ['...', '.##', '.#.', '.#.', '##.', '##.', '...'], '♫': ['.....', '.####', '.#..#', '.#..#', '##.##', '##.##', '.....'], ' ': ['..', '..', '..', '..', '..', '..', '..']
+};
+const ALIAS = { '„': '"', '“': '"', '”': '"', '‚': "'", '‘': "'", '’': "'", '–': '-', '—': '-', '…': '.' };
+const GC = {};
+function glyph(ch){
+  if (GC[ch]) return GC[ch];
+  let g = FONT[ch];
+  if (!g && ALIAS[ch]) g = FONT[ALIAS[ch]];
+  if (!g) { const d = ch.normalize('NFD'), base = FONT[d[0]], mark = d[1];
+    if (base && mark) { g = base.map(r => r.split('')); const w = g[0].length, up = d[0] !== d[0].toLowerCase();
+      const set = (r, c) => { if (c >= 0 && c < w) g[r][c] = '#'; };
+      if (mark === '\u0301') { set(0, w - 1); if (!up) set(1, w - 2); }
+      else if (mark === '\u030C') { if (up) { set(0, 0); set(0, w - 1); } else { set(0, 0); set(0, w - 1); set(1, (w - 1) >> 1); } }
+      else if (mark === '\u030A') { set(up ? 0 : 1, (w - 1) >> 1); }
+      else if (mark === '\u0308') { set(up ? 0 : 1, 0); set(up ? 0 : 1, w - 1); }
+      g = g.map(r => r.join('')); } }
+  return GC[ch] = g || FONT[' '];
+}
+const textW = s => [...s].reduce((w, ch) => w + glyph(ch)[0].length + 1, -1);
+function wrap(text, maxW){ const out = []; let cur = '';
+  for (const word of text.split(/\s+/).filter(Boolean)) { const nx = cur ? cur + ' ' + word : word; if (textW(nx) > maxW && cur) { out.push(cur); cur = word; } else cur = nx; }
+  if (cur) out.push(cur); return out; }
+function drawText(B, s, x, y, col){ for (const ch of s) { const g = glyph(ch); g.forEach((row, j) => { for (let i = 0; i < row.length; i++) if (row[i] === '#') B(x + i, y + j, col); }); x += g[0].length + 1; } }
+function bubble(B, lines, ax, ay, shown){ // ax, ay = kam míří ocásek; shown = kolik znaků už je napsáno (psací stroj)
+  const w = Math.max(...lines.map(textW)) + 6, h = lines.length * 8 + 3;
+  let x0 = Math.round(ax - w / 2), y0 = Math.round(ay - h - 4); x0 = clamp(x0, 2, W - w - 2); y0 = clamp(y0, 2, H - h - 6);
+  for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) { const corner = (x === x0 || x === x0 + w - 1) && (y === y0 || y === y0 + h - 1); if (corner) continue;
+    const edge = x === x0 || x === x0 + w - 1 || y === y0 || y === y0 + h - 1; B(x, y, edge ? K.BK : K.GHI); }
+  const tx = clamp(Math.round(ax), x0 + 3, x0 + w - 4); for (let k = 0; k < 3; k++) { for (let i = -2 + k; i <= 2 - k; i++) B(tx + i, y0 + h - 1 + k, (i === -2 + k || i === 2 - k) ? K.BK : K.GHI); } B(tx, y0 + h + 2, K.BK);
+  let left = shown === undefined ? 1e9 : shown;
+  lines.forEach((ln, li) => { const part = [...ln].slice(0, Math.max(0, left)).join(''); left -= [...ln].length;
+    drawText(B, part, x0 + 3 + Math.floor((w - 6 - textW(ln)) / 2), y0 + 1 + li * 8, K.BK); });
+}
+function drawBubak(B, x0, y0, mode, hat){ // mode: 'full' | 'top' (vykukuje jen temeno)
+  const rows = BUBAK, cx = Math.round(x0), cy = Math.round(y0), C2 = { W: K.GHI, s: K.GS, E: K.BK };
+  const lim = mode === 'top' ? 4 : BH;
+  const solid = (j, i) => j >= 0 && j < lim && i >= 0 && i < BW && rows[j][i] !== '.';
+  for (let j = 0; j < lim; j++) for (let i = 0; i < BW; i++) if (solid(j, i)) for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (!solid(j + oy, i + ox)) B(cx + i + ox, cy + j + oy, K.DARK);
+  for (let j = 0; j < lim; j++) for (let i = 0; i < BW; i++) { const ch = rows[j][i]; if (ch !== '.') B(cx + i, cy + j, C2[ch]); }
+  if (hat) { const HC = { R: K.RED, D: K.WOODD, w: K.GHI, W: K.GS }, top = cy - HAT.length + 2;
+    const hs = (j, i) => j >= 0 && j < HAT.length && i >= 0 && i < BW && HAT[j][i] !== '.';
+    for (let j = 0; j < HAT.length - 1; j++) for (let i = 0; i < BW; i++) if (hs(j, i)) for (const [ox, oy] of [[1, 0], [-1, 0], [0, -1]]) if (!hs(j + oy, i + ox)) B(cx + i + ox, top + j + oy, K.DARK);
+    for (let j = 0; j < HAT.length; j++) for (let i = 0; i < BW; i++) { const ch = HAT[j][i]; if (ch !== '.') B(cx + i, top + j, HC[ch]); } }
+}
+// jednoplošníky s transparentem
+const PLANE = ['R...........', 'RR.....SS...', 'RWWWWWWWWWW.', '.WWWRRRRRWW.', '....WRRRW...', '......K.....'];
+function drawPlane(B, p){
+  const f = p.d, x0 = Math.round(p.x), y0 = Math.round(p.y + Math.sin(t * 1.3 + p.ph) * 1.2), PC = { R: K.RED, W: K.GHI, S: K.SNS, K: K.BK };
+  PLANE.forEach((r, j) => { for (let i = 0; i < 12; i++) { const ch = r[f > 0 ? i : 11 - i]; if (ch !== '.') B(x0 + i, y0 + j, PC[ch]); } });
+  const fr2 = Math.floor(t * 12) % 2, px = f > 0 ? x0 + 12 : x0 - 1; for (let j = 1; j <= 4; j++) if ((j + fr2) % 2) B(px, y0 + j, K.BK);
+  const tw = textW(p.txt), bw = tw + 6, tail = f > 0 ? x0 : x0 + 11, ry = y0 + 2;
+  const bx0 = f > 0 ? tail - 5 - bw : tail + 6;
+  for (let k = 1; k <= 5; k++) B(tail - f * k, ry, K.DARK);
+  for (let i = 0; i < bw; i++) { const x = bx0 + i, wv = Math.round(Math.sin(x * 0.35 - t * 7) * 0.7);
+    for (let j = -1; j <= 8; j++) B(x, ry + j + wv, (j === -1 || j === 8) ? K.RED : K.GHI); }
+  const pole = f > 0 ? bx0 + bw : bx0 - 1; for (let j = -2; j <= 9; j++) B(pole, ry + j, K.DARK);
+  let x = bx0 + 3; for (const ch of p.txt) { const g = glyph(ch), wv = Math.round(Math.sin(x * 0.35 - t * 7) * 0.7);
+    g.forEach((row, j) => { for (let i = 0; i < row.length; i++) if (row[i] === '#') B(x + i, ry + j + wv, K.RED); }); x += g[0].length + 1; }
+}
+function drawBird(B){
+  const BC = { K: K.BK, G: K.BG, R: K.RED }, spr = (rows, x0, yBottom, f) => rows.forEach((r, j) => { for (let i = 0; i < r.length; i++) { const ch = r[f < 0 ? i : r.length - 1 - i]; if (ch !== '.') B(x0 + i, yBottom - rows.length + 1 + j, BC[ch]); } });
+  if (bird.st === 'away') return;
+  const p = birdXY();
+  if (bird.st === 'fly' || bird.st === 'nose') { spr(FLY[Math.floor(t * 9) % 2], Math.round(p.x) - 3, Math.round(p.y), bird.f);
+    if (bird.carry) { const bx = Math.round(p.x) + (bird.f < 0 ? -3 : 3), by = Math.round(p.y) - 1; B(bx, by, K.W2); B(bx + bird.f * -1, by + 1, K.W2); B(bx, by + 1, K.W2); B(bx + bird.f, by + 2, K.W2); } return; }
+  let jy = 0; if (bird.st === 'tree' && bird.hop >= 0) jy = -Math.round(Math.sin(bird.hop * Math.PI) * 3);
+  if (bird.st === 'man' && bird.hopT && t - bird.hopT < 0.35) jy = -Math.round(Math.sin((t - bird.hopT) / 0.35 * Math.PI) * 3);
+  if (bird.st === 'man' && t % 3 < 0.15) jy += 1;
+  spr(PERCH, Math.round(p.x) - 3, Math.round(p.y) + jy, bird.f);
+}
+function drawSnowman(B){
+  const g = smGeom(), m = g.m;
+  // stín a louže
+  for (let i = 0; i < 14; i++) { B(SM.x + 2 + i, SM.b + 1, K.GSH); if (i < 10 && m < 0.7) B(SM.x + 4 + i, SM.b, K.GSH); }
+  if (m > 0.04) { const rx = 3 + 11 * m, ry = 0.8 + 1.4 * m;
+    for (let y = -Math.ceil(ry); y <= Math.ceil(ry); y++) for (let x = -Math.ceil(rx); x <= Math.ceil(rx); x++) if ((x / rx) ** 2 + (y / ry) ** 2 <= 1) B(SM.x + 1 + x, SM.b + y, (y < 0 && (x & 3) === 0) ? K.GHI : K.SNS); }
+  const ball = (cx, cy, r) => { if (r < 0.7) return; const rx = r * g.sx, ry = r * g.sy;
+    for (let y = Math.floor(cy - ry); y <= Math.ceil(cy + ry); y++) for (let x = Math.floor(cx - rx); x <= Math.ceil(cx + rx); x++) {
+      const nx = (x - cx) / rx, ny = (y - cy) / ry, d2 = nx * nx + ny * ny; if (d2 > 1.05) continue;
+      const l = -(nx * 0.7 + ny * 0.7); B(x, y, d2 > 0.75 && l < -0.1 ? K.GSH : l > 0.25 ? K.GHI : l > -0.35 ? K.GS : K.GSH); } };
+  ball(SM.x, g.c1y, g.r1); ball(SM.x, g.c2y, g.r2); ball(SM.x, g.c3y, g.r3);
+  // obličej a knoflíky
+  if (m < 0.75) { const e = Math.round(g.c3y - 1 * g.sy); B(SM.x - 1, e, K.BK); B(SM.x + 1, e, K.BK);
+    const my = Math.round(g.c3y + 2 * g.sy); B(SM.x - 1, my, K.BK); B(SM.x, my, K.BK); B(SM.x + 1, my, K.BK);
+    B(SM.x, Math.round(g.c2y - 1.5 * g.sy), K.BK); B(SM.x, Math.round(g.c2y + 1.5 * g.sy), K.BK); B(SM.x, Math.round(g.c1y - 1.5 * g.sy), K.BK); }
+  else { B(SM.x - 5, SM.b, K.BK); B(SM.x + 3, SM.b - 1, K.BK); B(SM.x + 7, SM.b, K.BK); B(SM.x - 1, SM.b + 1, K.BK); }
+  if (carrot.st === 'face' && m < 0.75) { const n = noseXY(); B(n.x, n.y, K.W2); B(n.x + 1, n.y, K.W2); B(n.x + 2, n.y, K.W2); B(n.x + 3, n.y + 1, K.W2); }
+  // ruce
+  const hy = Math.round(g.c2y);
+  if (m < 0.7) { const lx = Math.round(SM.x - g.r2 * g.sx);
+    for (let k = 0; k < 6; k++) B(lx - k, hy - Math.floor(k * 0.7), K.WOODD); B(lx - 4, hy - 5, K.WOODD); B(lx - 6, hy - 3, K.WOODD);
+    const rx = Math.round(SM.x + g.r2 * g.sx); for (let k = 0; k < 5; k++) B(rx + k, hy - Math.floor(k * 0.3), K.WOODD); }
+  else { for (let k = 0; k < 6; k++) { B(SM.x - 12 + k, SM.b - 1, K.WOODD); B(SM.x + 5 + k, SM.b + 1, K.WOODD); } }
+  // hrnec
+  if (m < 0.85) { const py = g.potY;
+    for (let x = SM.x - 4; x <= SM.x + 4; x++) B(x, py, x === SM.x + 4 ? K.WOODD : K.RED);
+    for (let y = py - 3; y < py; y++) for (let x = SM.x - 3; x <= SM.x + 3; x++) B(x, y, x === SM.x + 3 ? K.WOODD : K.RED);
+    B(SM.x - 2, py - 2, K.GHI); B(SM.x + 1, py - 3, K.GHI); B(SM.x + 1, py - 1, K.GHI); B(SM.x - 5, py - 2, K.BK); B(SM.x + 5, py - 2, K.BK); }
+  else { const px = SM.x - 10, py = SM.b - 1; for (let y = py - 4; y <= py; y++) for (let x = px; x < px + 4; x++) B(x, y, x === px ? K.BK : K.RED); B(px + 2, py - 3, K.GHI); B(px + 1, py - 1, K.GHI); B(px + 4, py - 2, K.BK); }
+  // koště: mávání, po roztátí leží
+  if (m < 0.6) { const w = t - broom.waveT, a = w < 3 ? 0.45 * Math.sin(w * 9) * Math.exp(-w * 1.1) : 0, px = Math.round(SM.x + g.r2 * g.sx + 4), py = hy;
+    const dx = Math.sin(a), dy = Math.cos(a);
+    for (let k = -10; k <= 8; k++) B(px + dx * k, py + dy * k, K.WOOD);
+    for (let k = 8; k <= 14; k++) { const cx = px + dx * k, cy = py + dy * k, sp = k === 8 ? 1 : 1 + Math.floor((k - 8) * 0.55);
+      for (let j = -sp; j <= sp; j++) B(cx + dy * j, cy - dx * j, k === 8 ? K.DARK : ((j + k) & 1 ? K.STRAW : K.WOOD)); } }
+  else { const y = SM.b; for (let x = SM.x + 4; x <= SM.x + 16; x++) B(x, y - 1, K.WOOD);
+    for (let k = 0; k < 6; k++) for (let j = -1 - Math.floor(k * 0.5); j <= 1 + Math.floor(k * 0.5); j++) B(SM.x + 17 + k, y - 1 + j, k === 0 ? K.DARK : ((j + k) & 1 ? K.STRAW : K.WOOD)); }
+  // mrkev padá a zapíchne se do sněhu
+  if (carrot.st === 'falling') { const u = clamp((t - carrot.t0) / 0.7, 0, 1), x = carrot.x0 + (carrot.x - carrot.x0) * u, y = carrot.y0 + (carrot.y - carrot.y0) * u * u - Math.sin(u * Math.PI) * 3;
+    if (u < 0.5) { for (let k = 0; k < 4; k++) B(x + k - 1, y, K.W2); } else { for (let k = 0; k < 4; k++) B(x + (k < 2 ? 1 : 0), y - 3 + k, K.W2); } }
+  if (carrot.st === 'ground') { const x = carrot.x, y = carrot.y; B(x + 1, y - 4, K.TL); B(x + 2, y - 5, K.TL); B(x + 1, y - 3, K.W2); B(x + 1, y - 2, K.W2); B(x, y - 1, K.W2); B(x, y, K.W2); }
+}
+function drawBranch(B, b){
+  const lv = snowLvl(b), s = b.side;
+  for (const c of b.cols) { const o = sway(b, c.u), x = TCX + s * c.i, y = c.y + o;
+    c.body.forEach((col, k) => B(x, y + k, col));
+    const sn = Math.round(c.sn * lv);
+    for (let k = 1; k <= sn; k++) { let col = K.GHI; if (c.q > 0.35 && k < sn) col = k === 1 ? K.GSH : K.GS; else if (k === 1 && sn >= 3) col = K.GS; B(x, y - k, col); } }
+}
+
+function draw(){
+  if (st.offT && t > st.offT + 0.86) { drawOff(); return; }
+  makeLut(st.tod);
+  const night = clamp((st.tod - 1.2) / 0.6, 0, 1), dusk = clamp((st.tod - 0.8) / 0.6, 0, 1);
+  fr.set(bgI);
+  const B = (x, y, c) => { x = Math.round(x); y = Math.round(y); if (x >= 0 && y >= 0 && x < W && y < H) fr[y * W + x] = c; };
+  const BS = (x, y, c) => { x = Math.round(x); y = Math.round(y); if (x >= 0 && y >= 0 && x < W && y < H && sky[y * W + x]) fr[y * W + x] = c; };
+  for (const s of S.stars) if (st.tod > s.thr) { const v = Math.sin(t * s.sp + s.ph); BS(s.x, s.y, v > -0.3 ? K.STAR : K.SK3);
+    if (s.big && v > 0.8) { BS(s.x - 1, s.y, K.SK5); BS(s.x + 1, s.y, K.SK5); BS(s.x, s.y - 1, K.SK5); BS(s.x, s.y + 1, K.SK5); } }
+  if (st.shoot) { const m = st.shoot, age = t - m.t0, hd = Math.min(age * m.v, m.len);
+    for (let k = 0; k <= hd; k++) { const a = age - k / m.v, v = Math.exp(-a / 0.3), x = m.x + m.dx * k, y = m.y + m.dy * k;
+      if (v > 0.08 + 0.92 * BAY[Math.round(y) & 3][Math.round(x) & 3]) BS(x, y, K.STAR); } }
+  // sluníčko
+  if (st.tod < 1.15) { const p = sunPos(), pulse = clamp(1 - (t - st.sunPulse) / 0.8, 0, 1), rl = 2 + Math.round(pulse * 3), rot = Math.floor(t * 1.5) % 2;
+    for (let dy = -6; dy <= 6; dy++) for (let dx = -6; dx <= 6; dx++) { const d = Math.hypot(dx, dy); if (d <= 5.2) BS(p.x + dx, p.y + dy, d < 3.6 ? K.W1 : K.W2); }
+    for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4 + (rot ? Math.PI / 8 : 0); for (let r = 7; r < 7 + rl; r++) BS(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r, k & 1 ? K.W2 : K.W1); } }
+  // měsíček
+  if (st.tod > 0.9) { const p = moonPos(), r = 5;
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) { if (dx * dx + dy * dy > r * r + 1) continue; if ((dx + 2.6) ** 2 + (dy + 1.2) ** 2 > r * r) BS(p.x + dx, p.y + dy, K.MOON); } }
+  for (const c of S.clouds) { const off = Math.round(Math.sin(t * 0.05 + c.ph) * 5);
+    c.rows.forEach(([a, b2], i) => { const last = i === c.rows.length - 1;
+      for (let x = a; x <= b2; x++) { const e = Math.min(x - a, b2 - x); if (e < 3 && ((x + c.y + i) & 1)) continue;
+        BS(x + off, c.y + i, i === 0 ? (e > 4 ? K.CLH : K.CLM) : last ? K.CLD : K.CLM); } }); }
+  if (st.flock) for (const b of st.flock.birds) { const x = Math.round(st.flock.x + b.dx), y = Math.round(st.flock.y + b.dy + Math.sin(t * 2 + b.ph)), up = Math.floor(t * 6 + b.ph) % 2;
+    B(x, y, K.DARK); B(x - 1, y - up, K.DARK); B(x + 1, y - up, K.DARK); }
+  for (const p of st.planes) if (t > p.start) drawPlane(B, p);
+  if (st.ny) { const ny = st.ny, fq = Math.floor(t * 20) & 1;
+    for (const r of ny.rockets) { const n = r.trail.length; r.trail.forEach(([x, y], k) => { if (k >= n - 3 || (k & 1)) B(x, y, k >= n - 2 ? K.W1 : K.W2); }); B(r.x, r.y, K.FWW); }
+    for (const sp of ny.sparks) { if (sp.tw && rnd() < 0.22) continue; const f = sp.a / sp.life;
+      if ((!sp.form || sp.wind) && f > 0.62 && ((Math.round(sp.x) + Math.round(sp.y) + fq) & 1)) continue; B(sp.x, sp.y, sp.c); }
+    for (const fl of ny.flashes) { const a = 1 - (t - fl.t0) / 0.25; GLS.push({ x: fl.x, y: fl.y, r: fl.big ? 34 : 11, a: (fl.big ? 0.8 : 0.55) * a, c: fl.c }); }
+    if (ny.last && !ny.boomT) { const r = ny.last, n = r.trail.length; r.trail.forEach(([x, y], k) => { if (k >= n - 4 || !(k & 1)) B(x, y, k >= n - 3 ? K.W1 : K.W2); }); B(r.x, r.y, K.FWW); B(r.x + 1, r.y, K.FWW); B(r.x, r.y - 1, K.FWW); GLS.push({ x: r.x, y: r.y, r: 5, a: 0.5, c: K.W1 }); }
+    for (const w of ny.streaks) for (let k = 0; k < w.len; k++) { if (w.a > 0.4 && (k & 1)) continue; B(w.x - Math.sign(w.vx) * k, w.y, k < 2 ? K.GHI : K.GS); } }
+  if (t % 1.6 < 0.8) B(S.red.x, S.red.y, K.RED);
+  if (night > 0.4) for (const l of S.lamps) B(l.x, l.y, K.W1);
+  for (const q of S.wins) if (st.tod > q.thr && q.on) { B(q.x, q.y, K.W1); B(q.x + 1, q.y, K.W1); B(q.x, q.y + 1, K.W2); B(q.x + 1, q.y + 1, K.W2); }
+  if (dusk > 0.6) for (const l of S.xmas) if ((l.i + Math.floor(t * 1.6)) % 3) B(l.x, l.y, [K.RED, K.W1, K.SNL][(l.i + Math.floor(t * 0.8)) % 3]);
+  for (const p of S.parts) { const f = p.a / p.life, sz = f < 0.25 ? 1 : 2, x0 = Math.round(p.x), y0 = Math.round(p.y);
+    for (let j = 0; j < sz; j++) for (let i = 0; i < sz; i++) { if (f > 0.6 && ((x0 + i + y0 + j) & 1)) continue; B(x0 + i, y0 + j, f < 0.45 ? K.GS : K.CLH); } }
+  drawSnowman(B);
+  // smrk
+  for (let y = 4; y < 112; y++) { const hw = Math.floor(0.6 + (y - 4) * 0.06); for (let dx = -hw; dx <= hw; dx++) B(TCX + dx, y, (dx === 0 || dx === 1) && y > 100 ? K.TRUNK : K.TD); }
+  for (let y = 5; y < 10; y++) B(TCX, y, K.TM);
+  for (const b of S.br) drawBranch(B, b);
+  // ozdoby: po opadání sněhu se postupně rozsvítí (problikávání), hvězda poslední
+  const gm = 0.35 + 0.65 * night;
+  for (const o of S.orn) { const b = o.b; if (b.lvl > 0.5) continue; const c = b.cols[o.i]; if (!c) continue;
+    const x = TCX + b.side * c.i, yb = c.y + sway(b, c.u), on = !!st.lights && litAt(groupStart(o.g));
+    if (o.t === 'b') { const y = yb + c.body.length; B(x, y, on ? o.c : K.BG); if (on) GLS.push({ x, y, r: 2.6, a: 0.42 * gm, c: o.c }); }
+    else if (b.lvl < 0.3) { B(x, yb - 1, K.GHI); B(x, yb - 2, K.GHI);
+      if (on) { B(x, yb - 3, Math.floor(t * 9 + o.i) % 4 ? K.W1 : K.W2); GLS.push({ x, y: yb - 3, r: 3.2, a: 0.5 * gm, c: K.W1 }); } else B(x, yb - 3, K.BK); } }
+  { const STAR = ['...y...', '...y...', 'yyyyyyy', '.yyCyy.', '..yyy..', '.yy.yy.', 'yy...yy'], on = !!st.lights && litAt(starStart());
+    STAR.forEach((r, j) => { for (let i = 0; i < 7; i++) { const ch = r[i]; if (ch !== '.') B(TCX - 3 + i, j, ch === 'C' ? (on ? K.FWW : K.W1) : (on ? K.W1 : K.W2)); } });
+    if (on) { GLS.push({ x: TCX, y: 3, r: 10, a: 0.6 * (0.4 + 0.6 * night), c: K.W1 }); if (Math.floor(t * 3) % 2) { B(TCX - 5, 2, K.W1); B(TCX + 5, 2, K.W1); B(TCX - 4, 6, K.W2); B(TCX + 4, 6, K.W2); } } }
+  // bubák ve stromě
+  if (bub.st === 'peek' || bub.st === 'hide') { const u = bub.st === 'peek' ? ease(clamp((t - bub.t0) / 1.5, 0, 1)) : 1 - ease(clamp((t - bub.t0) / 0.8, 0, 1));
+    const y = BUBY + Math.round((1 - u) * 9) + (bub.st === 'peek' && Math.sin(t * 2.2) > 0.7 ? -1 : 0);
+    drawBubak(B, BUBX, y, 'full'); for (const b of S.br) if (b.y > BUBY + 6 && b.y < BUBY + 22) drawBranch(B, b); }
+  if (bub.st === 'inTree' && Math.sin(t * 0.9) > 0.4) { drawBubak(B, BUBX, BUBY + 5, 'top'); for (const b of S.br) if (b.y > BUBY + 7 && b.y < BUBY + 22) drawBranch(B, b); }
+  if (bub.st === 'revealed' || bub.st === 'talk') { const sh = bub.st === 'talk' && t - bub.t0 < 1.8 ? (Math.floor(t * 14) % 2 ? 1 : -1) : 0; drawBubak(B, BUBX + sh, BUBY, 'full'); }
+  drawBird(B);
+  for (const p of S.fall) B(p.x, p.y, p.c);
+  for (const d of drips) B(d.x, d.y, K.SNS);
+  const N = t < st.heavyUntil ? S.flakes.length : 50;
+  for (let i = 0; i < N; i++) { const f = S.flakes[i]; if (f.l === 2) { B(f.x, f.y, K.GHI); B(f.x + 1, f.y, K.GHI); B(f.x, f.y + 1, K.GHI); B(f.x + 1, f.y + 1, K.GS); }
+    else B(f.x, f.y, f.l ? K.GHI : K.GS); }
+  // bubák v letu a bubliny
+  if (['flyoff', 'flyin', 'flyoff2'].includes(bub.st)) { const F = bub.fly, u = clamp((t - bub.t0) / F.dur, 0, 1), e = ease(u);
+    drawBubak(B, F.a.x + (F.b.x - F.a.x) * e, F.a.y + (F.b.y - F.a.y) * e + Math.sin(u * Math.PI * 4) * 3, 'full', bub.st !== 'flyoff'); }
+  if (bub.st === 'fuj') drawBubak(B, SM.x + 18, SM.b - 20 + Math.round(Math.sin(t * 3)), 'full', true);
+  for (const n of notes) { const f = n.a / n.life, g = glyph(n.g), x0 = Math.round(n.x), y0 = Math.round(n.y);
+    g.forEach((row, j) => { for (let i = 0; i < row.length; i++) if (row[i] === '#' && (f < 0.7 || ((x0 + i + y0 + j) & 1))) B(x0 + i, y0 + j, n.c); }); }
+  for (let i = 0; i < fr.length; i++) buf[i] = LUT[fr[i]];
+  cabin(night);
+  applyGlows();
+  if (st.ny && st.ny.sheet) { const wv = LUT[K.FWW];   // bílá obrazovka po poslední rachejtli postupně opadává
+    for (const b of st.ny.sheet) { const fall = t > b.rel ? t - b.rel : 0, by = Math.round(b.y);
+      for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) { const x = b.x + i, y = by + j; if (y < 0 || y >= H) continue; if (fall > 0.25 && BAY[y & 3][x & 3] < Math.min(0.9, fall * 1.3)) continue; buf[y * W + x] = wv; } } }
+  drawCountdown(); syncRange();
+  // bubliny až nad kabinkou
+  const P2 = (x, y, c) => { x = Math.round(x); y = Math.round(y); if (x >= 0 && y >= 0 && x < W && y < H) buf[y * W + x] = LUT[c]; };
+  if (bub.st === 'talk') bubble(P2, t - bub.t0 < 1.8 ? ['bu bu bu'] : ['dárkem na', 'Vánoce nebudu'], BUBX + 3, BUBY - 2);
+  if (bub.st === 'fuj') bubble(P2, ['no fuj!'], SM.x + 22, SM.b - 23);
+  { const R = (st.nyT - vnow()) / 1000; if (R > 0 && R <= 1012 && !st.ny) bubble(P2, [String(Math.ceil(R))], S.red.x, S.red.y - 1); }   // 1012 s jako 1012 m n. m., bublina od Ještědu
+  if (t - st.hmT < 3.6) bubble(P2, ['Hm, stejný jak vloni!'], S.hm.x, S.hm.y);
+  if (st.horrorT && t > st.horrorT) drawHorror(P2, t - st.horrorT);
+  if (st.cabTalk && t - st.cabTalk.t0 < 3.4) { const cp = cabinP(t), c = S.cable[Math.round(clamp(cp.p, 0, 1) * S.N)], vis = cp.p < 0.96;
+    bubble(P2, wrap(st.cabTalk.txt, 96), vis ? c[0] : S.station.cx, vis ? c[1] - 1 : S.station.top - 3); }
+  if (st.music && st.music.i < LYR.length && t > st.music.lt0) bubble(P2, wrap(LYR[st.music.i], 118), S.station.cx, S.station.top - 3, Math.floor((t - st.music.lt0) * 22));
+  ctx.putImageData(img, 0, 0);
+}
+
+// červené hororové písmo s kapající krví (jako čarodějnické díly Simpsonů) + podpis jako u Má narozeniny
+const HOR = (() => { const R = rng(31), txt = 'Do nového roku mnoho FUJ', sc = 2, px = new Map(), drips = [], letters = [];
+  const tw = textW(txt) * sc, x0 = Math.round(128 - tw / 2), y0 = 14; let x = x0, idx = 0;
+  for (const ch of txt) { const g = glyph(ch), jy = Math.round((R() - 0.5) * 3), cells = [];
+    g.forEach((row, j) => { for (let i = 0; i < row.length; i++) if (row[i] === '#') for (let dj = 0; dj < sc; dj++) for (let di = 0; di < sc; di++) {
+      const xx = x + i * sc + di, yy = y0 + j * sc + dj + jy + (dj === sc - 1 && R() < 0.25 ? 1 : 0); cells.push([xx, yy, j < 3 ? K.HR1 : K.HR2]); } });
+    const bottoms = {}; for (const [xx, yy] of cells) if (!(xx in bottoms) || yy > bottoms[xx]) bottoms[xx] = yy;
+    for (const xx in bottoms) if (R() < 0.18) drips.push({ x: +xx, y: bottoms[xx] + 1, len: 3 + Math.floor(R() * 9), d: idx / 14 + 0.4 + R() * 1.2 });
+    if (ch !== ' ') letters.push({ cells, at: idx / 14 }); x += g[0].length * sc + sc; idx++; }
+  const sig = 'füjkluk', ss = 2, sw = textW(sig) * ss; let sx = Math.min(x0 + tw - sw, 188 - sw), sy = y0 + 18; const sigc = [];
+  [...sig].forEach((ch, n) => { const g = glyph(ch), yy = sy - Math.floor(n * 0.6); g.forEach((row, j) => { for (let i = 0; i < row.length; i++) if (row[i] === '#') for (let dj = 0; dj < ss; dj++) for (let di = 0; di < ss; di++) sigc.push([sx + i * ss + di, yy + j * ss + dj, ch === 'ü' ? K.HR1 : K.FWW]); }); sx += (g[0].length + 1) * ss; });
+  return { letters, drips, sigc, sigAt: idx / 14 + 0.8 }; })();
+function drawHorror(P, age){ const fade = 0;
+  const pts = [];
+  for (const L of HOR.letters) if (age > L.at) for (const c of L.cells) pts.push(c);
+  for (const d of HOR.drips) if (age > d.d) { const n = Math.min(d.len, Math.floor((age - d.d) * 5)); for (let k = 0; k < n; k++) pts.push([d.x, d.y + k, K.HR2]); if (n >= 2) { pts.push([d.x, d.y + n, K.HR1]); pts.push([d.x + 1, d.y + n - 1, K.HR2]); } }
+  if (age > HOR.sigAt) for (const c of HOR.sigc) pts.push(c);
+  const set = new Set(pts.map(([x, y]) => x + ',' + y));
+  for (const [x, y] of pts) for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (!set.has((x + ox) + ',' + (y + oy)) && !(fade && BAY[(y + oy) & 3][(x + ox) & 3] < fade)) P(x + ox, y + oy, K.BK);
+  for (const [x, y, c] of pts) if (!(fade && BAY[y & 3][x & 3] < fade)) P(x, y, c); }
+
+// měkká barevná záře (ozdoby, hvězda, záblesky ohňostroje)
+function applyGlows(){ for (const gw of GLS) { const v = LUT[gw.c], cr = v & 255, cg = (v >> 8) & 255, cb = (v >> 16) & 255, Rr = Math.ceil(gw.r), gx = Math.round(gw.x), gy = Math.round(gw.y);
+    for (let dy = -Rr; dy <= Rr; dy++) for (let dx = -Rr; dx <= Rr; dx++) { const x = gx + dx, y = gy + dy; if (x < 0 || y < 0 || x >= W || y >= H) continue;
+      const d = Math.hypot(dx, dy); if (d > gw.r) continue; const a = gw.a * Math.pow(1 - d / gw.r, 1.5); if (a < 0.03) continue;
+      const i = y * W + x, p = buf[i];
+      buf[i] = (0xff000000 | (Math.min(255, ((p >> 16) & 255) + cb * a) << 16) | (Math.min(255, ((p >> 8) & 255) + cg * a) << 8) | Math.min(255, (p & 255) + cr * a)) >>> 0; } }
+  GLS.length = 0; }
+// odpočet do Nového roku vpravo nad pohlednicí (hh:mm:ss)
+const cd = document.getElementById('cd'), cdx = cd.getContext('2d');
+let cdK = 2;
+function drawCountdown(){ const R = Math.max(0, Math.ceil((st.nyT - vnow()) / 1000)), s2 = String(Math.floor(R / 3600)).padStart(2, '0') + ':' + String(Math.floor(R / 60) % 60).padStart(2, '0') + ':' + String(R % 60).padStart(2, '0');
+  const w = textW(s2) + 2; if (cd.width !== w) cd.width = w; cd.height = 7; cd.style.width = w * cdK + 'px'; cd.style.height = 7 * cdK + 'px';
+  cdx.clearRect(0, 0, w, 7); cdx.fillStyle = st.nyNight ? '#ffd27c' : '#eef2fa';
+  let x = 1; for (const ch of s2) { const g = glyph(ch); g.forEach((row, j) => { for (let i = 0; i < row.length; i++) if (row[i] === '#') cdx.fillRect(x + i, j, 1, 1); }); x += g[0].length + 1; } }
+// po zhasnutí: černo a červený odpočet do dalšího Silvestra (jako v Má narozeniny)
+function drawOff(){ buf.fill(0xff000000); const e = t - st.offT - 2.9;
+  if (e > 0) { const Rs = Math.max(0, Math.floor((st.nyT - vnow()) / 1000)), d = Math.floor(Rs / 86400), p2 = n => String(n).padStart(2, '0');
+    const l1 = d + ' ' + (d === 1 ? 'DEN' : d >= 2 && d <= 4 ? 'DNY' : 'DNÍ'), l2 = p2(Math.floor(Rs % 86400 / 3600)) + ':' + p2(Math.floor(Rs % 3600 / 60)) + ':' + p2(Rs % 60);
+    const sc = 4, f = Math.min(1, e / 1.2), col = LUT[K.HR1];
+    const big = (s, y) => { let x = Math.round(128 - textW(s) * sc / 2); for (const ch of s) { const g = glyph(ch);
+      g.forEach((row, j) => { for (let i = 0; i < row.length; i++) if (row[i] === '#') for (let dj = 0; dj < sc; dj++) for (let di = 0; di < sc; di++) { const xx = x + i * sc + di, yy = y + j * sc + dj;
+        if (xx >= 0 && yy >= 0 && xx < W && yy < H && BAY[(yy >> 2) & 3][(xx >> 2) & 3] < f) buf[yy * W + xx] = col; } }); x += (g[0].length + 1) * sc; } };
+    big(l1, 22); big(l2, 62); }
+  ctx.putImageData(img, 0, 0); }
+// lišta na posun času (8× klepnout na Ještěd)
+const scrub = document.getElementById('scrub'), rngEl = document.getElementById('rng');
+let dragging = false;
+rngEl.addEventListener('pointerdown', () => { dragging = true; }); addEventListener('pointerup', () => { dragging = false; });
+rngEl.addEventListener('input', () => { const R = 1012 * (1 - rngEl.value / 10000); timeOffset = st.nyT - R * 1000 - Date.now(); });   // lišta pokrývá jen posledních 1012 s
+function syncRange(){ if (dragging || scrub.hidden) return; const R = (st.nyT - vnow()) / 1000; rngEl.value = Math.round(clamp(1 - R / 1012, 0, 1) * 10000); }
+
+// kabinka: jede sem a tam, dole zajede za budovu stanice, v noci svítí
+const gl = new Float32Array(W * H);
+function cabin(night){
+  const cp = cabinP(t), [cx, cy] = S.cable[Math.round(clamp(cp.p, 0, 1) * S.N)], x0 = Math.round(cx), y0 = Math.round(cy);
+  const ux = (S.B.x - S.T.x), uy = (S.B.y - S.T.y), dl = Math.hypot(ux, uy), vx = ux / dl * cp.m, vy = uy / dl * cp.m;
+  const gf = night * clamp((0.96 - cp.p) / 0.08, 0, 1);
+  if (gf > 0.02) { gl.fill(0);
+    const g = (x, y, a) => { x = Math.round(x); y = Math.round(y); if (x >= 0 && y >= 0 && x < W && y < H) { const i = y * W + x; if (a > gl[i]) gl[i] = a; } };
+    for (let dy = -8; dy <= 8; dy++) for (let dx = -9; dx <= 9; dx++) { const r = Math.hypot(dx / 1.25, dy); if (r < 8) g(x0 + dx, y0 + 5 + dy, 0.62 * (1 - r / 8)); }
+    if (cp.m) { const ox = x0 + vx * 5, oy = y0 + 7 + vy * 3;
+      for (let k = 1; k <= 16; k++) { const sp = k * 0.5; for (let j = -Math.ceil(sp); j <= Math.ceil(sp); j++) g(ox + vx * k - vy * j, oy + vy * k + vx * j, (1 - k / 17) * (1 - Math.abs(j) / (sp + 1.2)) * 0.85); } }
+    const gc = LUT[K.W1], gr = gc & 255, gg = (gc >> 8) & 255, gb = (gc >> 16) & 255;
+    for (let i = 0; i < gl.length; i++) { let a = gl[i] * gf; if (a < 0.07) continue;
+      a = a > 0.55 ? 0.75 : a > 0.38 ? 0.52 : a > 0.22 ? 0.34 : 0.18;
+      const v = buf[i], r = v & 255, g2 = (v >> 8) & 255, b = (v >> 16) & 255;
+      buf[i] = (0xff000000 | (Math.min(255, Math.round(b + gb * a * 0.55)) << 16) | (Math.min(255, Math.round(g2 + gg * a * 0.8)) << 8) | Math.min(255, Math.round(r + gr * a))) >>> 0; } }
+  const P = (x, y, r) => { if (x >= 0 && y >= 0 && x < W && y < H && !front[y * W + x]) buf[y * W + x] = LUT[r]; };
+  const win = night > 0.3 ? K.W1 : K.SNS, win2 = night > 0.3 ? K.W2 : K.TWS;
+  P(x0, y0 + 1, K.CABLE); P(x0, y0 + 2, K.CABLE); P(x0 - 1, y0 + 3, K.CABLE); P(x0 + 1, y0 + 3, K.CABLE);
+  for (let x = x0 - 4; x <= x0 + 4; x++) { P(x, y0 + 4, x === x0 - 4 || x === x0 + 4 ? K.RED : K.TWL); P(x, y0 + 8, K.RED); }
+  for (let x = x0 - 4; x <= x0 + 4; x++) for (let y = y0 + 5; y <= y0 + 7; y++) P(x, y, (x === x0 - 4 || x === x0 + 4 || (y === y0 + 7 && (x === x0 - 1 || x === x0 + 2))) ? K.RED : (y === y0 + 7 ? win2 : win));
+  if (cp.m && night > 0.3) { const fx = x0 + (vx > 0 ? 4 : -4); P(fx, y0 + 7, K.W1); P(fx, y0 + 8, K.W1); }
+}
+
+// ===SND-START=== zvuky: vše se syntetizuje ve WebAudio, žádné zvukové soubory
+const SND = (() => {
+  const R = Math.random;
+  function setup(c, dest){
+    const o = { c }, sr = c.sampleRate;
+    const comp = c.createDynamicsCompressor(); comp.threshold.value = -12; comp.knee.value = 8; comp.ratio.value = 5; comp.attack.value = 0.003; comp.release.value = 0.25; comp.connect(dest);
+    o.master = c.createGain(); o.master.connect(comp);
+    o.out = c.createGain(); o.out.gain.value = 0.9; o.out.connect(o.master);
+    const nb = c.createBuffer(1, sr * 2, sr), nd = nb.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = R() * 2 - 1; o.nb = nb;
+    // dozvuk (údolí pod Ještědem)
+    const L = Math.floor(sr * 2.6), ir = c.createBuffer(2, L, sr);
+    for (let ch = 0; ch < 2; ch++) { const x = ir.getChannelData(ch); for (let i = 0; i < L; i++) { const u = i / L; x[i] = (R() * 2 - 1) * Math.pow(1 - u, 2.4) * Math.min(1, i / (sr * 0.015)); } }
+    o.rev = c.createConvolver(); o.rev.buffer = ir; const rg = c.createGain(); rg.gain.value = 0.5; o.rev.connect(rg); rg.connect(o.master);
+    // ozvěna od hor
+    o.echo = c.createDelay(1); o.echo.delayTime.value = 0.38; const fb = c.createGain(), elp = c.createBiquadFilter(); fb.gain.value = 0.32; elp.type = 'lowpass'; elp.frequency.value = 1300;
+    o.echo.connect(elp); elp.connect(fb); fb.connect(o.echo); const eg = c.createGain(); eg.gain.value = 0.55; elp.connect(eg); eg.connect(o.master);
+    // prskání: řídké praskání, které postupně řídne
+    const CL = Math.floor(sr * 1.8), cb = c.createBuffer(1, CL, sr), cd = cb.getChannelData(0); let i = 0;
+    while (i < CL) { const u = i / CL; i += Math.floor(sr * (0.003 + R() * 0.026) * (1 + u * 3)); if (i >= CL) break;
+      const a = (0.35 + R() * 0.65) * Math.pow(1 - u, 1.4), n = 20 + Math.floor(R() * 80); for (let k = 0; k < n && i + k < CL; k++) cd[i + k] += (R() * 2 - 1) * a * Math.exp(-k / (n * 0.3)); }
+    o.crk = cb;
+    return o; }
+  const gain = (o, v) => { const g = o.c.createGain(); g.gain.value = v || 0; return g; };
+  const filt = (o, type, f, q) => { const b = o.c.createBiquadFilter(); b.type = type; b.frequency.value = f; if (q !== undefined) b.Q.value = q; return b; };
+  const chain = (...n) => { for (let i = 0; i < n.length - 1; i++) n[i].connect(n[i + 1]); return n[n.length - 1]; };
+  function osc(o, type, f, t, dur){ const s = o.c.createOscillator(); s.type = type; s.frequency.value = f; s.start(t); s.stop(t + dur + 0.1); return s; }
+  function noise(o, t, dur){ const s = o.c.createBufferSource(); s.buffer = o.nb; s.loop = true; s.start(t, R() * 1.8); s.stop(t + dur + 0.1); return s; }
+  function bus(o, vol, pan, wet, echo){ const c = o.c, g = gain(o, vol); let n = g;
+    if (c.createStereoPanner) { const p = c.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan || 0)); g.connect(p); n = p; g.pn = p.pan; }
+    n.connect(o.out); if (wet) chain(n, gain(o, wet), o.rev); if (echo) chain(n, gain(o, echo), o.echo); return g; }
+  const ramp = (p, t, pts) => { p.setValueAtTime(pts[0][1], t); for (const [d, v] of pts.slice(1)) p.linearRampToValueAtTime(v, t + d); };
+  const swell = (p, t, dur, peak, k = 2) => p.setValueCurveAtTime(Float32Array.from({ length: 64 }, (_, i) => peak * Math.pow(Math.sin(Math.PI * i / 63), k)), t, dur);
+  const hold = (p, tt) => { if (p.cancelAndHoldAtTime) p.cancelAndHoldAtTime(tt); else p.cancelScheduledValues(tt); };
+  // formantový hlas (děti, bubák)
+  const VOW = { a: [[750, 1, 90], [1250, 0.5, 110], [2600, 0.22, 160]], o: [[500, 1, 70], [900, 0.45, 90], [2500, 0.14, 150]],
+    u: [[320, 1, 60], [780, 0.3, 90], [2300, 0.08, 140]], i: [[300, 1, 60], [2300, 0.35, 120], [3000, 0.22, 150]], e: [[500, 1, 70], [1800, 0.45, 100], [2500, 0.22, 150]] };
+  function voice(o, dest, t, dur, f0, vw, opt = {}){ const sc = opt.child ? 1.3 : 1, mix = gain(o, 1); mix.connect(dest);
+    const srcs = [[osc(o, 'sawtooth', f0[0][1], t, dur), 1, 1]]; if (opt.sub) srcs.push([osc(o, 'sawtooth', f0[0][1] / 2, t, dur), 0.5, opt.sub]);
+    const ins = [];
+    for (const [s, m, a] of srcs) { ramp(s.frequency, t, f0.map(([d, f]) => [d, f * m])); const g = gain(o, a); s.connect(g); ins.push(g);
+      if (opt.vib) { const l = osc(o, 'sine', opt.vib[0], t, dur), lg = gain(o, 0); lg.gain.setValueAtTime(0, t); lg.gain.linearRampToValueAtTime(opt.vib[1] * m, t + Math.min(0.6, dur * 0.4)); l.connect(lg); lg.connect(s.frequency); } }
+    if (opt.breath) { const n = noise(o, t, dur), g = gain(o, opt.breath); n.connect(g); ins.push(g); }
+    VOW[vw[0][1]].forEach(([f, a, bw], k) => { const b = filt(o, 'bandpass', f * sc, f / bw), ga = gain(o, a); for (const g of ins) g.connect(b); chain(b, ga, mix);
+      b.frequency.setValueAtTime(f * sc, t); ga.gain.setValueAtTime(a, t);
+      for (const [d, v] of vw.slice(1)) { const [f2, a2] = VOW[v][k]; b.frequency.linearRampToValueAtTime(f2 * sc, t + d); ga.gain.linearRampToValueAtTime(a2, t + d); } });
+    return mix; }
+
+  // ---- noc ----
+  function wolf(o, t, pan, k = 1){ const dur = 2.8 + R() * 0.9, f0 = 300 + R() * 90, b = bus(o, 0.065 * k, pan, 1.0, 0.2), e = gain(o, 0); chain(e, filt(o, 'lowpass', 1700), b);
+    ramp(e.gain, t, [[0, 0], [0.4, 1], [dur * 0.55, 1], [dur * 0.82, 0.7], [dur, 0]]);
+    const fr = [[0, f0 * 0.72], [0.5, f0 * 1.22], [dur * 0.62, f0 * 1.3], [dur, f0 * 0.76]], a = osc(o, 'sine', f0, t, dur), h = osc(o, 'triangle', f0 * 2, t, dur);
+    ramp(a.frequency, t, fr); ramp(h.frequency, t, fr.map(([d, f]) => [d, f * 2]));
+    const v = osc(o, 'sine', 5 + R() * 1.5, t, dur), vg = gain(o, 0), vg2 = gain(o, 0); ramp(vg.gain, t, [[0, 0], [0.9, f0 * 0.02]]); ramp(vg2.gain, t, [[0, 0], [0.9, f0 * 0.04]]); v.connect(vg); vg.connect(a.frequency); v.connect(vg2); vg2.connect(h.frequency);
+    chain(a, gain(o, 0.8), e); chain(h, gain(o, 0.1), e); chain(noise(o, t, dur), filt(o, 'bandpass', f0 * 2.6, 2), gain(o, 0.03), e);
+    return dur; }
+  function wind(o, t){ const dur = 7 + R() * 4, b = bus(o, 0.32, 0, 0.15), d = R() < 0.5 ? -1 : 1; if (b.pn) ramp(b.pn, t, [[0, -0.4 * d], [dur, 0.4 * d]]);
+    const bp = filt(o, 'bandpass', 360, 0.6), g = gain(o, 0); chain(noise(o, t, dur), filt(o, 'lowpass', 520, 0.5), bp, g, b);
+    const ph = R() * 6; bp.frequency.setValueCurveAtTime(Float32Array.from({ length: 48 }, (_, i) => 280 + 160 * Math.sin(Math.PI * i / 47) + 35 * Math.sin(i * 0.35 + ph)), t, dur);
+    swell(g.gain, t, dur, 0.8, 1.6);
+    return dur; }
+  // ---- den ----
+  function chirp(o, dest, t, f1, f2, len, a){ const s = osc(o, 'sine', f1, t, len), g = gain(o, 0); s.frequency.setValueAtTime(f1, t); s.frequency.exponentialRampToValueAtTime(f2, t + len); chain(s, g, dest);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(a, t + 0.006); g.gain.setTargetAtTime(0, t + len * 0.5, len * 0.25); }
+  function birds(o, t){ const nb = R() < 0.5 ? 2 : 1; let end = t;
+    for (let k = 0; k < nb; k++) { const b = bus(o, 0.11, -0.7 + R() * 1.4, 0.3), kind = Math.floor(R() * 3), f = 2600 + R() * 1400; let tt = t + k * (0.4 + R() * 0.8);
+      if (kind === 0) { const n = 3 + Math.floor(R() * 4); for (let i = 0; i < n; i++) { chirp(o, b, tt, f, f * 1.4, 0.07, 0.8); tt += 0.13 + R() * 0.08; } }
+      else if (kind === 1) { const n = 7 + Math.floor(R() * 6); for (let i = 0; i < n; i++) { chirp(o, b, tt, f * (i & 1 ? 1.15 : 1), f * (i & 1 ? 1.05 : 1.2), 0.04, 0.6); tt += 0.055; } }
+      else for (let r = 0; r < (R() < 0.6 ? 2 : 1); r++) { chirp(o, b, tt, f * 0.8, f * 1.1, 0.18, 0.7); tt += 0.24; chirp(o, b, tt, f, f * 0.7, 0.22, 0.7); tt += 0.7; }
+      end = Math.max(end, tt); }
+    return end - t; }
+  function car(o, t){ const dur = 5, d = R() < 0.5 ? -1 : 1, b = bus(o, 0, 0, 0.12); swell(b.gain, t, dur, 0.1, 2.4);
+    if (b.pn) ramp(b.pn, t, [[0, -0.85 * d], [dur, 0.85 * d]]);
+    const lp = filt(o, 'lowpass', 300, 0.7); lp.connect(b); ramp(lp.frequency, t, [[0, 200], [dur * 0.5, 480], [dur, 200]]);
+    const f = 52 + R() * 14;
+    for (const [type, m, a] of [['sawtooth', 1, 0.5], ['triangle', 2, 0.2]]) { const s = osc(o, type, f * m, t, dur); chain(s, gain(o, a), lp);
+      ramp(s.frequency, t, [[0, f * m * 1.07], [dur * 0.45, f * m * 1.05], [dur * 0.55, f * m * 0.94], [dur, f * m * 0.93]]); }
+    return dur; }
+  function kids(o, t){ const lp = filt(o, 'lowpass', 3800); lp.connect(bus(o, 0.4, -0.5 + R(), 0.45)); let end = t; const sled = R() < 0.55;
+    if (sled) { const e = gain(o, 0), d = 1.1; e.connect(lp); ramp(e.gain, t, [[0, 0], [0.08, 1], [d - 0.3, 1], [d, 0]]);   // „jíí-háá“ ze sáněk
+      voice(o, e, t, d, [[0, 430], [0.3, 560], [0.6, 600], [d, 420]], [[0, 'i'], [0.35, 'i'], [0.55, 'a']], { child: true, breath: 0.12, vib: [7, 12] }); end = t + d; }
+    const t2 = sled ? t + 0.9 + R() * 0.5 : t, n = 4 + Math.floor(R() * 3), f = 440 + R() * 80, iv = 0.14 + R() * 0.03, e2 = gain(o, 0); e2.connect(lp);   // smích
+    voice(o, e2, t2, n * iv + 0.2, [[0, f * 1.1], [n * iv, f * 0.9]], [[0, R() < 0.5 ? 'a' : 'i']], { child: true, breath: 0.3 });
+    e2.gain.setValueAtTime(0, t2); for (let i = 0; i < n; i++) { const ts = t2 + i * iv; e2.gain.setValueAtTime(0, ts); e2.gain.linearRampToValueAtTime(0.9 - i * 0.08, ts + 0.02); e2.gain.setTargetAtTime(0, ts + 0.06, 0.03); }
+    return Math.max(end, t2 + n * iv + 0.3) - t; }
+  // ---- Silvestr ----
+  function launch(o, t, pan, fl, whistle, k = 1){ const b = bus(o, 0.3 * k, pan, 0.4, 0.15), g = gain(o, 0); chain(noise(o, t, 0.6), filt(o, 'highpass', 1800), g, b);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.35, t + 0.02); g.gain.setTargetAtTime(0, t + 0.03, 0.15);
+    if (!whistle) return null;
+    const f1 = 1500 + R() * 600, f2 = f1 * (1.5 + R() * 0.5), s = osc(o, 'sine', f1, t, fl + 0.3), w = osc(o, 'sine', 11 + R() * 6, t, fl + 0.3), n = noise(o, t, fl + 0.3), wg = gain(o, 0), bp = filt(o, 'bandpass', f1, 8);
+    ramp(s.frequency, t, [[0, f1], [fl, f2]]); ramp(bp.frequency, t, [[0, f1], [fl, f2]]); chain(w, gain(o, f1 * 0.02), s.frequency);
+    chain(n, bp, gain(o, 0.6), wg); s.connect(wg); wg.connect(b); ramp(wg.gain, t, [[0, 0], [0.15, 0.22], [fl, 0.3]]);
+    return tt => { try { hold(wg.gain, tt); wg.gain.setTargetAtTime(0, tt, 0.03); for (const x of [s, w, n]) x.stop(tt + 0.3); } catch (e) {} }; }
+  function bang(o, t, pan, size = 1){ const b = bus(o, 0.42 * size, pan, 0.6, 0.35), th = osc(o, 'sine', 130, t, 0.7), tg = gain(o, 0);
+    th.frequency.setValueAtTime(130, t); th.frequency.exponentialRampToValueAtTime(38, t + 0.45); chain(th, tg, b);
+    tg.gain.setValueAtTime(0, t); tg.gain.linearRampToValueAtTime(1, t + 0.004); tg.gain.setTargetAtTime(0, t + 0.01, 0.1 * (0.6 + size * 0.4));
+    const lp = filt(o, 'lowpass', 3500, 0.7), g = gain(o, 0); chain(noise(o, t, 1.2 * size + 0.3), lp, g, b); lp.frequency.setValueAtTime(3500, t); lp.frequency.exponentialRampToValueAtTime(300, t + 0.5 * size);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.9, t + 0.003); g.gain.setTargetAtTime(0, t + 0.006, 0.09 * size);
+    return 1.2 * size; }
+  function crackle(o, t, pan, k = 1, dl = 0){ const s = o.c.createBufferSource(); s.buffer = o.crk; s.playbackRate.value = 0.8 + R() * 0.5; chain(s, filt(o, 'highpass', 1200), bus(o, 0.4 * k, pan, 0.35)); s.start(t + dl); return dl + 1.8 / s.playbackRate.value; }
+  function gust(o, t, dur = 4.6){ for (const d of [-1, 1]) { const b = bus(o, 0.22, 0, 0.25), bp = filt(o, 'bandpass', 300, 0.7), g = gain(o, 0); if (b.pn) ramp(b.pn, t, [[0, 0], [dur * 0.8, 0.9 * d]]);
+      chain(noise(o, t, dur), filt(o, 'lowpass', 900, 0.5), bp, g, b);
+      bp.frequency.setValueCurveAtTime(Float32Array.from({ length: 48 }, (_, i) => 260 + 420 * Math.pow(Math.sin(Math.PI * Math.min(1, i / 47 * 1.4)), 1.5)), t, dur);
+      swell(g.gain, t, dur, 0.9, 1.4); }
+    return dur; }
+  // ---- finále: meluzína, bubácké wuuu a smích ----
+  function meluzina(o, t){ const b = bus(o, 0, 0, 0.6), dur = 30, srcs = []; ramp(b.gain, t, [[0, 0], [1.8, 0.65]]);
+    for (let k = 0; k < 3; k++) { const n = noise(o, t, dur), bp = filt(o, 'bandpass', 500, 14 + k * 3), g = gain(o, 0); let p = g; if (o.c.createStereoPanner) { p = o.c.createStereoPanner(); p.pan.value = [-0.6, 0.6, 0][k]; g.connect(p); } p.connect(b); chain(n, bp, g);
+      let tt = t, f = 450 + R() * 300; bp.frequency.setValueAtTime(f, t); g.gain.setValueAtTime(0, t);
+      while (tt < t + dur) { tt += 0.6 + R() * 1.2; f = Math.max(300, Math.min(1100, f + (R() - 0.45) * 380)); bp.frequency.exponentialRampToValueAtTime(f, tt); g.gain.linearRampToValueAtTime(1.5 + R() * 4, tt); }
+      srcs.push(n); }
+    const lp = filt(o, 'lowpass', 220); chain(lp, gain(o, 0.25), b);
+    for (const f of [55, 55.6, 58.3]) { const s = osc(o, 'sawtooth', f, t, dur); s.connect(lp); srcs.push(s); }
+    const r = noise(o, t, dur); chain(r, filt(o, 'lowpass', 300), gain(o, 0.3), b); srcs.push(r);
+    return tt => { try { hold(b.gain, tt); b.gain.setTargetAtTime(0, tt, 0.12); for (const s of srcs) s.stop(tt + 1.2); } catch (e) {} }; }
+  function ghost(o, t){ const d = 3, e = gain(o, 0); e.connect(bus(o, 2.1, 0, 1.1, 0.45)); ramp(e.gain, t, [[0, 0], [0.5, 1], [d - 1, 1], [d, 0]]);
+    voice(o, e, t, d, [[0, 150], [0.7, 230], [1.6, 215], [d, 120]], [[0, 'u'], [1.4, 'o'], [d, 'u']], { breath: 0.25, vib: [5.2, 9], sub: 0.5 });
+    return d; }
+  function laugh(o, t){ const b = bus(o, 2.1, 0, 0.9, 0.5), n = 5; let tt = t;
+    for (let i = 0; i < n; i++) { const L = i === n - 1 ? 0.45 : 0.17, f = 205 - i * 14, e = gain(o, 0), ng = gain(o, 0); e.connect(b);
+      chain(noise(o, tt, 0.1), filt(o, 'bandpass', 1500, 1.4), ng, b); ramp(ng.gain, tt, [[0, 0], [0.02, 0.12], [0.08, 0]]);   // „ch“
+      const tv = tt + 0.06; voice(o, e, tv, L, [[0, f], [L, f * 0.85]], [[0, 'a']], { breath: 0.2, sub: 0.45 }); ramp(e.gain, tv, [[0, 0], [0.02, 1], [L * 0.5, 1], [L, 0]]);   // „a“
+      if (i < n - 1) tt += 0.25; }
+    return tt + 0.6 - t; }
+  function tvOff(o, t){ const b = bus(o, 0.5, 0, 0.15), g = gain(o, 0); chain(noise(o, t, 0.03), filt(o, 'highpass', 2000), g, b); g.gain.setValueAtTime(0.8, t); g.gain.setTargetAtTime(0, t + 0.005, 0.006);
+    const s = osc(o, 'sine', 1400, t, 0.6), sg = gain(o, 0); s.frequency.setValueAtTime(1400, t); s.frequency.exponentialRampToValueAtTime(50, t + 0.5); chain(s, sg, b); ramp(sg.gain, t, [[0, 0], [0.01, 0.4]]); sg.gain.setTargetAtTime(0, t + 0.2, 0.1);
+    const hg = gain(o, 0.3); chain(osc(o, 'sawtooth', 60, t, 0.5), filt(o, 'lowpass', 400), hg, b); hg.gain.setTargetAtTime(0, t, 0.12);
+    return 0.7; }
+  // jednoplošník s transparentem: motor hodně hodně z dálky
+  function plane(o, t, dur, te, p0, p1, f){ const b = bus(o, 0, p0, 0.3); if (b.pn) ramp(b.pn, t, [[0, p0], [te, p1]]);
+    ramp(b.gain, t, [[0, 0], [2.5, 0.03], [Math.max(2.6, te - 1.5), 0.03], [dur, 0]]);
+    const lp = filt(o, 'lowpass', 600, 0.6), am = gain(o, 0.6); chain(am, lp, b);
+    const pr = osc(o, 'sine', f / 4.3, t, dur), pd = gain(o, 0.4); chain(pr, pd, am.gain);   // vrtule
+    const wb = osc(o, 'sine', 0.2 + R() * 0.2, t, dur), wg = gain(o, 70); chain(wb, wg, lp.frequency);   // vítr nese zvuk
+    for (const [type, m, a] of [['sawtooth', 1, 0.5], ['triangle', 2, 0.3]]) { const s = osc(o, type, f * m, t, dur); chain(s, gain(o, a), am); ramp(s.frequency, t, [[0, f * m * 1.02], [dur, f * m * 0.97]]); }
+    return dur; }
+  // „pjong“ jako gumička z kresleného filmu
+  function pjong(o, t){ const b = bus(o, 0.35, -0.35, 0.12), lp = filt(o, 'lowpass', 600, 9), e = gain(o, 0); chain(e, lp, b);
+    const s = osc(o, 'triangle', 180, t, 0.9), s2 = osc(o, 'sawtooth', 180, t, 0.9), w = osc(o, 'sine', 15, t, 0.9), wd = gain(o, 0), wf = gain(o, 0);
+    for (const x of [s, s2]) { x.frequency.setValueAtTime(140, t); x.frequency.exponentialRampToValueAtTime(340, t + 0.035); x.frequency.exponentialRampToValueAtTime(255, t + 0.8); }
+    wd.gain.setValueAtTime(75, t + 0.03); wd.gain.exponentialRampToValueAtTime(1, t + 0.8); wf.gain.setValueAtTime(500, t + 0.03); wf.gain.exponentialRampToValueAtTime(5, t + 0.8);
+    w.connect(wd); wd.connect(s.frequency); wd.connect(s2.frequency); w.connect(wf); wf.connect(lp.frequency);
+    chain(s, gain(o, 0.7), e); chain(s2, gain(o, 0.25), e);
+    lp.frequency.setValueAtTime(400, t); lp.frequency.exponentialRampToValueAtTime(2400, t + 0.05); lp.frequency.exponentialRampToValueAtTime(800, t + 0.7);
+    e.gain.setValueAtTime(0, t); e.gain.linearRampToValueAtTime(1, t + 0.006); e.gain.setTargetAtTime(0, t + 0.05, 0.22);
+    return 0.9; }
+  return { setup, wolf, wind, birds, car, kids, plane, pjong, launch, bang, crackle, gust, meluzina, ghost, laugh, tvOff };
+})();
+// ===SND-END===
+
+// ---------- zvuk: odemkne se prvním klepnutím (prohlížeče jinak zvuk nepustí) ----------
+const AU = { c: null, o: null, on: true, act: [], nextAmb: 0, last: '', mel: null };
+function auStart(){ if (!AU.c) { const C = window.AudioContext || window.webkitAudioContext; if (!C) return;
+    try { AU.c = new C(); AU.o = SND.setup(AU.c, AU.c.destination); } catch (e) { AU.c = null; return; }
+    AU.c.onstatechange = sndIcon; AU.nextAmb = t + 1.5; }
+  if (AU.c.state !== 'running') { const p = AU.c.resume(); if (p && p.catch) p.catch(() => {}); } sndIcon(); }
+const auOK = () => !!AU.c && AU.on && AU.c.state === 'running' && !document.hidden;
+function sfx(name, len, cap, ...a){ if (!auOK()) return null; const now = AU.c.currentTime; AU.act = AU.act.filter(x => x > now);
+  if (AU.act.length >= cap) return null; AU.act.push(now + len); try { return SND[name](AU.o, now + 0.03, ...a); } catch (e) { return null; } }
+const panX = x => clamp((x / W) * 2 - 1, -1, 1) * 0.8;
+// zvuky na pozadí: v noci vlk a vítr; ve dne ptáci, auto, děti
+function ambient(){ if (!auOK() || st.ny || st.horrorT || t < AU.nextAmb) return;
+  const pool = st.tod > 1.3 ? ['wolf', 'wind'] : st.tod < 0.7 ? ['birds', 'car', 'kids', 'birds'] : ['birds', 'wind'];
+  let k = pool[Math.floor(rnd() * pool.length)]; if (k === AU.last) k = pool[(pool.indexOf(k) + 1) % pool.length]; AU.last = k;
+  const now = AU.c.currentTime + 0.05; let d = 3;
+  try { d = k === 'wolf' ? SND.wolf(AU.o, now, -0.7 + rnd() * 1.4) : SND[k](AU.o, now);
+    if (k === 'wolf' && rnd() < 0.5) SND.wolf(AU.o, now + 1 + rnd() * 0.8, rnd() < 0.5 ? -0.6 : 0.6, 0.6); } catch (e) {}
+  AU.nextAmb = t + d + 6 + rnd() * 9; }
+const sndB = document.getElementById('snd'), sndC = document.getElementById('sndc'), sndX = sndC.getContext('2d');
+const SPK = { on: ['...#...#...', '..##....#..', '####.#..#..', '####.#..#..', '####.#..#..', '..##....#..', '...#...#...'],
+  off: ['...#.......', '..##.......', '####.#.#...', '####..#....', '####.#.#...', '..##.......', '...#.......'] };
+function sndIcon(){ const on = !!AU.c && AU.on && AU.c.state === 'running';
+  sndC.style.width = 11 * cdK + 'px'; sndC.style.height = 7 * cdK + 'px'; sndX.clearRect(0, 0, 11, 7); sndX.fillStyle = on ? '#eef2fa' : '#9aa3bd';
+  SPK[on ? 'on' : 'off'].forEach((r, j) => { for (let i = 0; i < 11; i++) if (r[i] === '#') sndX.fillRect(i, j, 1, 1); });
+  sndB.setAttribute('aria-pressed', on ? 'true' : 'false'); sndB.title = on ? 'Vypnout zvuk' : 'Zapnout zvuk'; sndB.setAttribute('aria-label', sndB.title); }
+sndB.addEventListener('click', () => { const on = !!AU.c && AU.on && AU.c.state === 'running';
+  if (!on) { AU.on = true; auStart(); if (AU.o) AU.o.master.gain.setTargetAtTime(1, AU.c.currentTime, 0.05); }
+  else { AU.on = false; AU.o.master.gain.setTargetAtTime(0, AU.c.currentTime, 0.05); } sndIcon(); });
+const unlock = e => { if (e && e.target && e.target.closest && e.target.closest('#snd')) return; if (AU.on && (!AU.c || AU.c.state !== 'running')) auStart(); };
+for (const ev of ['pointerdown', 'touchend', 'keydown']) addEventListener(ev, unlock, { passive: true });
+document.addEventListener('visibilitychange', () => { if (!AU.c) return; if (document.hidden) AU.c.suspend(); else if (AU.on) AU.c.resume(); });
+function tvOffStart(){ if (auOK()) SND.tvOff(AU.o, AU.c.currentTime + 0.02); if (AU.mel) { AU.mel(AU.c.currentTime + 0.05); AU.mel = null; }
+  cv.classList.add('tvoff'); document.body.classList.add('off'); cv.style.cursor = 'default'; cv.setAttribute('aria-label', 'Zhasnuto. Odpočet do dalšího Silvestra.'); }
+
+// ---------- ovládání ----------
+function hit(e){ const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * W, y = (e.clientY - r.top) / r.height * H;
+  if ((bub.st === 'peek' || bub.st === 'revealed') && x >= BUBX - 2 && x <= BUBX + BW + 1 && y >= BUBY - 3 && y <= BUBY + BH) return 'bub';
+  if (bird.st === 'man' || bird.st === 'tree') { const p = birdXY(); if (Math.abs(x - p.x) <= 5 && y >= p.y - 7 && y <= p.y + 2) return 'bird'; }
+  if (st.tod < 1.1) { const p = sunPos(); if (Math.hypot(x - p.x, y - p.y) < 9) return 'sun'; }
+  if (st.tod > 0.9) { const p = moonPos(); if (Math.hypot(x - p.x, y - p.y) < 9) return 'moon'; }
+  { const s0 = S.station; if (x >= s0.x - 1 && x <= s0.x + s0.w && y >= s0.top - 2 && y <= s0.b + 1) return 'cabin';
+    const cp = cabinP(t), c = S.cable[Math.round(clamp(cp.p, 0, 1) * S.N)]; if (cp.p < 0.96 && Math.abs(x - c[0]) <= 6 && y >= c[1] - 1 && y <= c[1] + 10) return 'cabin'; }
+  if (x >= 34 && x <= 78 && y >= 18 && y <= 64) return 'jested';
+  if (x >= SM.x - 11 && x <= SM.x + 16 && y >= SM.b - 30 && y <= H) return 'man';
+  if (y < 116 && Math.abs(x - TCX) <= (y - 2) * 0.3 + 4) return 'tree';
+  return null; }
+const ACT = { tree: clickTree, man: clickMan, moon: clickMoon, sun: clickSun, bub: clickBub, bird: clickBird, cabin: clickCabin };
+let jN = 0, jT = -9;
+cv.addEventListener('click', e => { if (st.horrorT && t > st.horrorT) return; const h = hit(e);
+  if (h === 'jested') { jN = t - jT < 1.6 ? jN + 1 : 1; jT = t; if (jN >= 8) { jN = 0; scrub.hidden = !scrub.hidden; syncRange(); } return; }
+  jN = 0; if (h) ACT[h](); });
+cv.addEventListener('pointermove', e => { const h = st.horrorT && t > st.horrorT ? null : hit(e); cv.style.cursor = h && h !== 'jested' ? 'pointer' : 'default'; });
+function fit(){ const s = Math.max(1, Math.min((innerWidth - 32) / W, (innerHeight - 90) / H)), k = s >= 2 ? Math.floor(s) : s;
+  cv.style.width = Math.round(W * k) + 'px'; cv.style.height = Math.round(H * k) + 'px'; document.getElementById('top').style.width = Math.round(W * k) + 'px'; cdK = Math.max(2, Math.round(k)); sndIcon(); }
+addEventListener('resize', fit);
+build(); bird.i = Math.round(S.perch.L * 0.65); fit(); draw();
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let last = 0, acc = 0, run = !reduce;
+function loop(ts){ requestAnimationFrame(loop); const dt = Math.min(0.1, (ts - last) / 1000 || 0); last = ts; if (!run) return;
+  acc += dt; if (acc < 1 / 20) return; t += acc; update(acc); acc = 0; draw(); }
+requestAnimationFrame(loop);
+window.pohlednice = { step(n, dt){ for (let i = 0; i < n; i++) { t += dt; timeOffset += dt * 1000; update(dt); } draw(); }, toNY(sec){ timeOffset = st.nyT - sec * 1000 - Date.now(); }, remaining: () => (st.nyT - vnow()) / 1000, stop(){ run = false; }, tod(v){ st.tod = v; st.holdUntil = 1e9; draw(); },
+  tree: clickTree, man: clickMan, moon: clickMoon, sun: clickSun, bub: clickBub, bird: clickBird, music: startMusic, cabin: clickCabin, planes(){ st.nextPlanes = t; }, day(){ st.holdUntil = 1e9; },
+  state: () => ({ t: +t.toFixed(1), tod: +st.tod.toFixed(2), bird: bird.st, snow: st.snowState, bub: bub.st, carrot: carrot.st, melt: +st.melt.toFixed(2), music: st.music ? st.music.i : -1, left: st.bubLeftTree, lights: !!st.lights, nyNight: st.nyNight, ny: st.ny ? +(t - st.ny.t0).toFixed(1) : -1, horror: st.horrorT ? +(t - st.horrorT).toFixed(1) : null, sparks: st.ny ? st.ny.sparks.length : 0, off: !!st.offT, au: AU.c ? AU.c.state : 'none', act: AU.act.length, amb: AU.last }), snd: (n, ...a) => { auStart(); return sfx(n, 3, 99, ...a); } };
+
+}
+</script>
+</body>
+</html>
