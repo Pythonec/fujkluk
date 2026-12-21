@@ -602,10 +602,12 @@ function drawPlane(B, p){
   const tw = textW(p.txt), bw = tw + 6, tail = f > 0 ? x0 : x0 + 11, ry = y0 + 2;
   const bx0 = f > 0 ? tail - 5 - bw : tail + 6;
   for (let k = 1; k <= 5; k++) B(tail - f * k, ry, K.DARK);
-  for (let i = 0; i < bw; i++) { const x = bx0 + i, wv = Math.round(Math.sin(x * 0.35 - t * 7) * 0.7);
+  // vlna se počítá vůči transparentu: běží od tyče k volnému konci a tam je největší (dřív se u letadel letících doprava skoro nehýbala)
+  const wave = x => { const d = f > 0 ? bx0 + bw - x : x - bx0; return Math.round(Math.sin(d * 0.45 - t * 8 + p.ph) * (0.35 + 0.95 * d / bw)); };
+  for (let i = 0; i < bw; i++) { const x = bx0 + i, wv = wave(x);
     for (let j = -1; j <= 8; j++) B(x, ry + j + wv, (j === -1 || j === 8) ? K.RED : K.GHI); }
   const pole = f > 0 ? bx0 + bw : bx0 - 1; for (let j = -2; j <= 9; j++) B(pole, ry + j, K.DARK);
-  let x = bx0 + 3; for (const ch of p.txt) { const g = glyph(ch), wv = Math.round(Math.sin(x * 0.35 - t * 7) * 0.7);
+  let x = bx0 + 3; for (const ch of p.txt) { const g = glyph(ch), wv = wave(x + (g[0].length >> 1));
     g.forEach((row, j) => { for (let i = 0; i < row.length; i++) if (row[i] === '#') B(x + i, ry + j + wv, K.RED); }); x += g[0].length + 1; }
 }
 function drawBird(B){
